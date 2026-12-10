@@ -17,7 +17,9 @@ Si SmartScreen muestra un aviso por ser un ejecutable sin firma: **Más informac
 
 ### Linux
 
-Compila en la máquina destino:
+**Paquete portable (sin root):** el workflow **Compilar** genera el binario Linux x64. Descarga el artefacto, descomprime y ejecuta `./cripta`. No necesita instalación. Si el archivo perdió el permiso de ejecución: `chmod +x cripta`. El paquete `CRIPTA-linux-x64.tar.gz` incluye un lanzador `CRIPTA.sh`.
+
+También puedes compilar en la máquina destino:
 
 ```bash
 sudo apt install build-essential pkg-config libasound2-dev libx11-dev libxi-dev libgl1-mesa-dev
