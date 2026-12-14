@@ -389,10 +389,50 @@ fn prepare_shot(game: &mut Game, shot: &str) {
             game.player.hp = 110.0;
             game.player.max_hp = 130.0;
             game.player.gold = 90;
-            game.floor_element = Element::Frost;
-            if let Some(i) = game.rooms.iter().position(|r| r.kind == RoomKind::Combat) {
+            game.floor_element = Element::Void;
+            // La muestra busca una sala de combate sin puerta al norte (deja
+            // ver el santuario) y de proporción ancha como el concepto.
+            let mut best: Option<(usize, f32)> = None;
+            for (i, r) in game.rooms.iter().enumerate() {
+                if r.kind != RoomKind::Combat {
+                    continue;
+                }
+                let (l, rr, t, b) = r.size.bounds();
+                let w = rr - l;
+                let h = b - t;
+                let mut score = (w - 390.0).abs() * 1.5 + (h - 145.0).abs();
+                if r.doors[0] {
+                    score += 100000.0;
+                }
+                if r.doors[2] {
+                    score += 1500.0;
+                }
+                if best.map_or(true, |(_, s)| score < s) {
+                    best = Some((i, score));
+                }
+            }
+            if let Some((i, _)) = best {
                 game.enter_room(i, 4);
-                game.player.pos = vec2(240.0, 210.0);
+                let (l, rr, _, b) = game.rooms[i].size.bounds();
+                game.player.pos = vec2((l + rr) * 0.5, b - 16.0);
+            }
+            // Seis ranuras llenas con arquetipos distintos: la muestra debe
+            // enseñar el HUD completo y variado.
+            let catalog = attacks::catalog();
+            let wanted = [
+                attacks::AttackKind::Bolt,
+                attacks::AttackKind::Aura,
+                attacks::AttackKind::Nova,
+                attacks::AttackKind::Beam,
+                attacks::AttackKind::Meteor,
+                attacks::AttackKind::Mend,
+            ];
+            game.equipped_attacks.clear();
+            for kind in wanted {
+                if let Some(idx) = catalog.iter().position(|d| d.kind == kind) {
+                    game.equipped_attacks
+                        .push(attacks::EquippedAttack::new(idx));
+                }
             }
             if shot != "combat" {
                 // Pose fija para revisar el ciclo de caminata y el gesto de ataque.

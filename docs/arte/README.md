@@ -52,9 +52,21 @@ Captura real del juego (antes) frente al concepto pixel art (después).
 - **Luz:** emisiva por props (portal teal, braseros de ascuas, ídolo, gemas),
   ambiente frío (0.62, 0.66, 0.90) y viñeta suave.
 - **Materia:** losas de 32×32 con bisel, muro norte de ladrillo más oscuro que
-  el suelo, musgo, grietas, runas y círculos rituales. En el juego se añaden
-  braseros, antorchas, medallones, estandartes con llave, estanterías de
-  pociones y huesos.
+  el suelo, musgo, grietas, runas y círculos rituales. Las salas grandes y
+  gigantes ganan altura de muro para que el santuario y los estandartes tengan
+  sitio. En el juego se añaden braseros, antorchas, medallones, estandartes con
+  llave, estanterías de pociones, columnas con basa y capitel, y huesos.
+- **Santuario:** arco de medio punto con marco de piedra, filo dorado, relleno
+  teal tramado, chispas, alféizar ancho y velas, apoyado en el suelo de la
+  sala como el portal del concepto.
+- **Braseros:** pie de hierro, cuenco de bronce oscuro con brasas y una llama
+  ancha de tres capas que proyecta un charco de luz cálido amplio (sin halos
+  circulares alrededor del cuenco).
+- **Enemigos:** el color del elemento se hunde hacia la tinta para que las
+  túnicas ganen peso; el acento luminoso conserva la saturación.
+- **Capturas QA:** `CRIPTA_SEED` fija la semilla del mundo solo en las
+  capturas; la escena `combat` usa la semilla 1 y una sala Grande con puertas
+  este/oeste para comparar siempre el mismo encuadre.
 - **Sprites:** los conceptos dibujan al héroe a 42 px, al bruto a 54 px y al
   ídolo a 60 px. El juego conserva sus propios sprites pixel art (`pixel.rs`)
   y añade la decoración procedural de `art.rs` con la misma paleta.

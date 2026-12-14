@@ -836,6 +836,7 @@ pub fn draw_hero(
     hat: u8,
     mask: u8,
     time: f32,
+    scale: f32,
 ) {
     let p = palette(class, skin_tint);
     let flip = facing.x < -0.18;
@@ -925,7 +926,7 @@ pub fn draw_hero(
     let flash = (hit_flash / 0.18).clamp(0.0, 1.0);
     let lunge = if arc > 0.35 { 2.0 } else { 0.0 };
     let draw_pos = pos + vec2(facing.x.signum() * lunge, 0.0);
-    c.draw(draw_pos, flip, flash);
+    c.draw_scaled(draw_pos, flip, flash, scale, 1.0);
 }
 
 struct EnemyPalette {
@@ -944,19 +945,21 @@ struct EnemyPalette {
 }
 
 fn enemy_palette(tint: Color, elite: bool, shiny: bool) -> EnemyPalette {
-    let mut body = tint;
+    // El cuerpo se hunde hacia un tono de tinta: las túnicas ganan peso y
+    // dejan de leerse como pastel. El acento conserva el color del elemento.
+    let mut body = mix(tint, Color::new(0.10, 0.07, 0.16, 1.0), 0.24);
     if shiny {
         body = mix(body, Color::new(0.40, 0.90, 0.90, 1.0), 0.38);
     }
     EnemyPalette {
         body,
-        light: lighten(body, 0.34),
-        dark: darken(body, 0.58),
+        light: lighten(body, 0.30),
+        dark: darken(body, 0.60),
         eye: Color::new(1.0, 0.94, 0.74, 1.0),
         accent: if elite {
             Color::new(0.96, 0.78, 0.34, 1.0)
         } else {
-            lighten(tint, 0.28)
+            lighten(tint, 0.18)
         },
         metal: Color::new(0.62, 0.66, 0.74, 1.0),
         metal_dark: Color::new(0.30, 0.33, 0.40, 1.0),

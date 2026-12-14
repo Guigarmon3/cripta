@@ -121,8 +121,10 @@ impl RoomSize {
             RoomSize::Tiny => (150.0, 330.0, 92.0, 202.0),
             RoomSize::Small => (118.0, 362.0, 76.0, 212.0),
             RoomSize::Medium => (64.0, 416.0, 62.0, 222.0),
-            RoomSize::Large => (28.0, 452.0, 54.0, 228.0),
-            RoomSize::Giant => (16.0, 464.0, 50.0, 228.0),
+            // Las salas grandes ganan altura de muro (como los conceptos):
+            // más lienzo para el santuario y los estandartes.
+            RoomSize::Large => (28.0, 452.0, 74.0, 228.0),
+            RoomSize::Giant => (16.0, 464.0, 70.0, 228.0),
         }
     }
 }
@@ -1241,11 +1243,18 @@ impl Game {
             .unwrap_or(false);
         let dev_build = std::env::var("CRIPTA_BUILD").unwrap_or_default();
         let dev_note = std::env::var("CRIPTA_NOTE").unwrap_or_default();
-        let seed = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .map(|d| d.as_nanos() as u64)
-            .unwrap_or(0x9E37_79B9_7F4A_7C15)
-            ^ 0x9E37_79B9_7F4A_7C15;
+        // CRIPTA_SEED fija la semilla solo para capturas y QA reproducibles;
+        // en el juego normal siempre se usa el reloj del sistema.
+        let seed = std::env::var("CRIPTA_SEED")
+            .ok()
+            .and_then(|v| v.parse::<u64>().ok())
+            .unwrap_or_else(|| {
+                std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .map(|d| d.as_nanos() as u64)
+                    .unwrap_or(0x9E37_79B9_7F4A_7C15)
+                    ^ 0x9E37_79B9_7F4A_7C15
+            });
         let music_on = meta.music;
         let mut g = Self {
             screen: Screen::Menu,
@@ -2809,11 +2818,13 @@ impl Game {
         let tint = if boss {
             element.color()
         } else {
+            // El color del elemento manda: solo se aclara un punto para que
+            // se lea sobre la piedra, sin perder saturación.
             let c = element.color();
             Color::new(
-                c.r + (1.0 - c.r) * 0.55,
-                c.g + (1.0 - c.g) * 0.55,
-                c.b + (1.0 - c.b) * 0.55,
+                c.r + (1.0 - c.r) * 0.08,
+                c.g + (1.0 - c.g) * 0.08,
+                c.b + (1.0 - c.b) * 0.08,
                 1.0,
             )
         };
@@ -7457,43 +7468,42 @@ impl Game {
         for o in &self.obstacles {
             match o.kind {
                 ObstacleKind::Pillar => {
-                    sprites::draw_shadow(o.pos, 12.0, 10.0);
-                    draw_rectangle(
-                        o.pos.x - 5.0,
-                        o.pos.y - 14.0,
-                        10.0,
-                        18.0,
-                        Color::from_rgba(74, 68, 84, 255),
-                    );
-                    draw_rectangle(
-                        o.pos.x - 7.0,
-                        o.pos.y - 17.0,
-                        14.0,
-                        5.0,
-                        Color::from_rgba(104, 96, 118, 255),
-                    );
-                    draw_rectangle_lines(
-                        o.pos.x - 5.0,
-                        o.pos.y - 14.0,
-                        10.0,
-                        18.0,
-                        0.8,
-                        Color::from_rgba(38, 34, 46, 255),
-                    );
+                    sprites::draw_shadow(o.pos, 15.0, 10.0);
+                    art::draw_pillar(o.pos.x, o.pos.y + 2.0, self.time);
                 }
                 ObstacleKind::Rock => {
                     sprites::draw_shadow(o.pos, 14.0, 10.0);
                     draw_circle(
                         o.pos.x,
-                        o.pos.y - 2.0,
-                        o.radius,
-                        Color::from_rgba(84, 80, 92, 255),
+                        o.pos.y - 1.0,
+                        o.radius + 1.0,
+                        Color::from_rgba(26, 20, 44, 255),
                     );
                     draw_circle(
-                        o.pos.x - 2.0,
+                        o.pos.x,
+                        o.pos.y - 2.0,
+                        o.radius,
+                        Color::from_rgba(56, 45, 88, 255),
+                    );
+                    draw_circle(
+                        o.pos.x - 1.0,
                         o.pos.y - 4.0,
-                        o.radius * 0.55,
-                        Color::from_rgba(112, 108, 122, 255),
+                        o.radius * 0.62,
+                        Color::from_rgba(80, 66, 118, 255),
+                    );
+                    draw_rectangle(
+                        o.pos.x - 3.0,
+                        o.pos.y - 5.0,
+                        o.radius * 0.85,
+                        1.0,
+                        Color::from_rgba(124, 106, 166, 255),
+                    );
+                    draw_rectangle(
+                        o.pos.x + 1.0,
+                        o.pos.y + 0.5,
+                        2.0,
+                        2.0,
+                        Color::from_rgba(38, 30, 62, 255),
                     );
                 }
                 ObstacleKind::Bones => {
@@ -8108,6 +8118,7 @@ impl Game {
                 self.meta.hat,
                 self.meta.mask,
                 self.time,
+                1.35,
             );
             draw_circle(
                 self.player.pos.x + self.player.facing.x * 10.0,
@@ -8319,6 +8330,8 @@ impl Game {
         art::draw_ritual(cx, cy, rad, self.time, accent, boss);
 
         art::draw_walls(l, r, t, b, seed, boss, accent);
+        // Sombra en el borde interior: separa la cámara del abismo y centra la luz.
+        art::draw_floor_shadow(l, r, t, b);
     }
 
     fn draw_room_shell(&self, _s: &Sprites) {
@@ -8574,7 +8587,7 @@ impl Game {
     /// Decoración procedural única de cada sala. La semilla cambia las losas,
     /// grietas, manchas de humedad, huesos, runas y estandartes, de modo que
     /// ninguna cámara se siente repetida. Se dibuja bajo props y enemigos.
-    fn draw_room_ambience(&self) {
+    fn draw_room_ambience(&self, s: &Sprites) {
         let room = match self.rooms.get(self.room_index) {
             Some(r) => r,
             None => return,
@@ -8585,14 +8598,16 @@ impl Game {
         let accent = room.kind.color();
         let kind = room.kind;
 
-        // Braseros de pie en las esquinas inferiores.
-        art::draw_brazier(l + 15.0, b - 13.0, self.time, 0.0);
-        art::draw_brazier(r - 15.0, b - 13.0, self.time, 1.7);
+        // Braseros de pie: esquinas bajas y dos más junto a los muros.
+        art::draw_brazier(l + 28.0, b - 16.0, self.time, 0.0, 1.45, &s.glow_white);
+        art::draw_brazier(r - 28.0, b - 16.0, self.time, 1.7, 1.45, &s.glow_white);
+        art::draw_brazier(l + 20.0, t + 44.0, self.time, 0.9, 1.25, &s.glow_white);
+        art::draw_brazier(r - 20.0, t + 44.0, self.time, 2.5, 1.25, &s.glow_white);
 
         // Antorchas en la banda superior del muro, lejos de la puerta.
         let torch_y = (t - 8.0).max(41.0);
-        art::draw_wall_torch(l + 24.0, torch_y, self.time, 0.6);
-        art::draw_wall_torch(r - 24.0, torch_y, self.time, 2.3);
+        art::draw_wall_torch(l + 24.0, torch_y, self.time, 0.6, 1.15, &s.glow_white);
+        art::draw_wall_torch(r - 24.0, torch_y, self.time, 2.3, 1.15, &s.glow_white);
 
         // Medallones, estandartes y estantes según el alto del muro norte.
         let wall_room = (t - 35.0).max(0.0);
@@ -8602,15 +8617,48 @@ impl Game {
             art::draw_medallion(l + w * 0.70, my, seed.wrapping_add(5), self.time);
         }
         if wall_room >= 8.0 && kind != RoomKind::Boss {
-            let len = (wall_room * 0.55).clamp(10.0, 22.0);
+            let len = (wall_room * 0.55).clamp(10.0, 24.0);
             art::draw_banner(l + w * 0.20, 36.0, len, accent, self.time);
             art::draw_banner(l + w * 0.80, 36.0, len, accent, self.time);
+        }
+        // Santuario central: solo si no hay puerta norte que lo tape. Se
+        // solapa un poco con el suelo para que el portal tenga presencia.
+        if wall_room >= 13.0 && !room.doors[0] {
+            let base = t + 10.0;
+            art::draw_shrine(
+                &s.glow_white,
+                l + w * 0.5,
+                base,
+                (base - 36.0).clamp(26.0, 52.0),
+                self.time,
+                accent,
+            );
+            art::draw_chain(l + w * 0.34, 36.0, (wall_room - 8.0).max(0.0));
+            art::draw_chain(l + w * 0.66, 36.0, (wall_room - 8.0).max(0.0));
         }
         if w > 240.0 {
             let sy = t + 16.0;
             art::draw_potion_shelf(l + 16.0, sy, seed.wrapping_add(11), self.time);
             art::draw_potion_shelf(r - 16.0, sy, seed.wrapping_add(13), self.time);
         }
+        // Velas junto a los braseros y en el centro bajo el círculo.
+        art::draw_candles(l + 54.0, b - 12.0, seed.wrapping_add(21), self.time, &s.glow_white);
+        art::draw_candles(r - 54.0, b - 12.0, seed.wrapping_add(23), self.time, &s.glow_white);
+        art::draw_candles(
+            l + w * 0.5 - 64.0,
+            b - 34.0,
+            seed.wrapping_add(25),
+            self.time,
+            &s.glow_white,
+        );
+        art::draw_candles(
+            l + w * 0.5 + 64.0,
+            b - 34.0,
+            seed.wrapping_add(27),
+            self.time,
+            &s.glow_white,
+        );
+        art::draw_motes(l, r, t, b, self.time, seed.wrapping_add(29));
 
         // Huesos dispersos, sin tapar el círculo ritual.
         for i in 0..2u32 {
@@ -8623,7 +8671,7 @@ impl Game {
     }
 
     fn draw_room_decor(&self, s: &Sprites) {
-        self.draw_room_ambience();
+        self.draw_room_ambience(s);
         let kind = self.current_kind();
         let seed = self
             .rooms
@@ -8881,6 +8929,7 @@ impl Game {
                     0,
                     0,
                     self.time,
+                    1.0,
                 );
                 // La moneda sube desde detrás del mostrador y vuelve a caer.
                 if excited {
@@ -9106,6 +9155,7 @@ impl Game {
                         0,
                         0,
                         self.time,
+                        1.0,
                     );
                     draw_cosmetics_world(feet + vec2(0.0, -11.0), 1.0, 0, 0, C_GOLD);
                     let label = format!("Debes {}", self.debt);
@@ -9149,6 +9199,7 @@ impl Game {
                         0,
                         0,
                         self.time,
+                        1.0,
                     );
                     draw_text_ex(
                         "Eco",
@@ -14891,6 +14942,7 @@ fn draw_hero_preview(
         hat,
         mask,
         time,
+        1.25,
     );
     set_default_camera();
 }

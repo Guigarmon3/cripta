@@ -84,9 +84,10 @@ pub fn draw_hero(
     hat: u8,
     mask: u8,
     time: f32,
+    scale: f32,
 ) {
     crate::pixel::draw_hero(
-        pos, class, facing, walk_t, moving, swing_t, hit_flash, skin_tint, hat, mask, time,
+        pos, class, facing, walk_t, moving, swing_t, hit_flash, skin_tint, hat, mask, time, scale,
     );
 }
 
