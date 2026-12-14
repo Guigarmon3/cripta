@@ -3,11 +3,13 @@
 mod art;
 mod attacks;
 mod audio;
+mod bench;
 mod buffs;
 mod demo;
 mod figures;
 mod game;
 mod pixel;
+mod post;
 mod save;
 mod sprites;
 mod types;
@@ -20,6 +22,7 @@ use game::{
     Element, Game, Item, ItemKind, LevelChoice, Modifier, PropKind, RoomKind, Screen, View,
 };
 use macroquad::prelude::*;
+use post::PostFx;
 use sprites::{Sprites, VH, VW};
 use types::{Class, Rarity};
 use ui::{Ui, UiFonts};
@@ -27,6 +30,7 @@ use ui::{Ui, UiFonts};
 fn window_conf() -> Conf {
     let mut width = 1280;
     let mut height = 720;
+    let bench = std::env::var("CRIPTA_BENCH").is_ok();
     if std::env::var("CRIPTA_SHOT").is_ok() || std::env::var("CRIPTA_DEMO").is_ok() {
         width = 1440;
         height = 810;
@@ -46,6 +50,16 @@ fn window_conf() -> Conf {
             height = 540;
         }
     }
+    if bench {
+        width = 1920;
+        height = 1080;
+    }
+    let mut platform = macroquad::miniquad::conf::Platform::default();
+    if bench {
+        // Sin vsync: el banco mide el coste real del fotograma, no el límite
+        // del monitor.
+        platform.swap_interval = Some(0);
+    }
     Conf {
         window_title: "CRIPTA".to_owned(),
         window_width: width,
@@ -53,13 +67,20 @@ fn window_conf() -> Conf {
         window_resizable: true,
         high_dpi: false,
         sample_count: 0,
+        platform,
         ..Default::default()
     }
 }
 
-/// Dibuja un fotograma completo: mundo al render target de 480x270 y después
-/// la interfaz en resolución nativa, ya bliteada a la ventana.
-pub(crate) fn draw_frame(game: &Game, sprites: &Sprites, fonts: &UiFonts, target: &RenderTarget) {
+/// Dibuja un fotograma completo: mundo al render target de 480x270, post-proceso
+/// en el blit y después la interfaz en resolución nativa.
+pub(crate) fn draw_frame(
+    game: &Game,
+    sprites: &Sprites,
+    fonts: &UiFonts,
+    target: &RenderTarget,
+    post: &PostFx,
+) {
     let sw = screen_width();
     let sh = screen_height();
     let scale = ((sw / VW).min(sh / VH)).max(0.01);
@@ -79,16 +100,12 @@ pub(crate) fn draw_frame(game: &Game, sprites: &Sprites, fonts: &UiFonts, target
     set_default_camera();
     clear_background(Color::from_rgba(5, 4, 8, 255));
     let shk = game.shake_vec();
-    draw_texture_ex(
+    post.blit(
         &target.texture,
         ox + shk.x * scale * 0.7,
         oy + shk.y * scale * 0.7,
-        WHITE,
-        DrawTextureParams {
-            dest_size: Some(vec2(VW * scale, VH * scale)),
-            flip_y: true,
-            ..Default::default()
-        },
+        vec2(VW * scale, VH * scale),
+        true,
     );
 
     let ui = Ui::new(fonts, scale, ox, oy, shk);
@@ -98,7 +115,7 @@ pub(crate) fn draw_frame(game: &Game, sprites: &Sprites, fonts: &UiFonts, target
 
 /// Prepara una partida de muestra para revisar el diseño de cada pantalla.
 /// Solo se usa con CRIPTA_SHOT, nunca en el juego normal.
-fn prepare_shot(game: &mut Game, shot: &str) {
+pub(crate) fn prepare_shot(game: &mut Game, shot: &str) {
     // CRIPTA_SHOT_RAW conserva la partida real del jugador. Sirve para
     // comprobar el guardado portable sin que la muestra de QA lo pise.
     if std::env::var("CRIPTA_SHOT_RAW").is_err() {
@@ -644,6 +661,8 @@ async fn main() {
     let target = render_target(VW as u32, VH as u32);
     target.texture.set_filter(FilterMode::Nearest);
 
+    let post = PostFx::load();
+
     let fonts = UiFonts::load();
 
     let sprites = Sprites::load();
@@ -662,11 +681,17 @@ async fn main() {
     sfx.set_volumes(game.meta.music_vol, game.meta.sfx_vol, game.meta.enemy_vol);
     sfx.set_music_enabled(game.music_on);
 
+    if std::env::var("CRIPTA_BENCH").is_ok() {
+        sfx.set_volumes(0, 0, 0);
+        bench::run(&mut game, &sprites, &fonts, &target, &post, &mut sfx).await;
+        return;
+    }
+
     if demo_mode {
         // La guía se graba sin audio del juego: la música se mezcla después
         // desde las capas exportadas y la narración se añade en postproducción.
         sfx.set_volumes(0, 0, 0);
-        demo::run(&mut game, &sprites, &fonts, &target, &mut sfx).await;
+        demo::run(&mut game, &sprites, &fonts, &target, &post, &mut sfx).await;
         return;
     }
 
@@ -708,11 +733,11 @@ async fn main() {
         // Primer dibujo descartado: fuerza a rasterizar todos los glifos y
         // tamaños de fuente antes de la captura definitiva. Sin esto, la
         // primera línea de texto del HUD puede perderse al crecer el atlas.
-        draw_frame(&game, &sprites, &fonts, &target);
+        draw_frame(&game, &sprites, &fonts, &target, &post);
         next_frame().await;
 
         let _ = std::fs::write(&log_path, format!("shot: draw {sw}x{sh} escala {scale}\n"));
-        draw_frame(&game, &sprites, &fonts, &target);
+        draw_frame(&game, &sprites, &fonts, &target, &post);
         let image = get_screen_data();
         let _ = std::fs::write(&log_path, "shot: pantalla capturada\n");
         image.export_png(&path);
@@ -762,7 +787,7 @@ async fn main() {
             fps_frames = 0;
         }
 
-        draw_frame(&game, &sprites, &fonts, &target);
+        draw_frame(&game, &sprites, &fonts, &target, &post);
 
         next_frame().await;
     }

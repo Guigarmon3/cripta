@@ -42,6 +42,16 @@ Captura real del juego (antes) frente al concepto pixel art (después).
 
 ![Comparativa de jefe](comparativa-jefe.png)
 
+### Post-proceso (con y sin efecto)
+
+Arriba, la captura sin post-proceso; abajo, el juego con bloom, grading y grano
+sobre la misma escena y semilla.
+
+![Comparativa de post-proceso](comparativa-postproceso.png)
+
+Detalles al 200 %: [círculo ritual](detalle-postproceso-ritual.png) ·
+[estatua y brasero](detalle-postproceso-estatua.png).
+
 ## Dirección aplicada
 
 - **Resolución:** 480×270 internos, ×3 NEAREST (1440×810). La UI se dibuja
@@ -76,6 +86,15 @@ Captura real del juego (antes) frente al concepto pixel art (después).
 - **HUD:** cabecera negra con escuadras doradas, piso, nivel, sala y XP fina;
   barra inferior con cristal teal, vida segmentada, esquiva, seis ranuras
   enmarcadas, llaves y oro.
+- **Post-proceso:** el blit de 480×270 a la ventana añade bloom de 14 muestras
+  (espiral áurea), grading suave (contraste 1,07, saturación 1,10, sombras
+  violeta y luces ámbar) y grano anclado a la rejilla lógica a 12 fps. La UI
+  queda fuera del efecto porque se pinta después, en resolución nativa.
+- **Ambiente:** 48 motas de polvo dorado y brasas deterministas con paralaje y
+  parpadeo, dibujadas antes del fundido de sala. No tocan la simulación.
+- **Coste:** 0,70 ms por fotograma frente a 0,64 ms sin post a 1920×1080
+  (`CRIPTA_BENCH`), unas 1400 fps. Ajustable con `CRIPTA_POST`, `CRIPTA_BLOOM`,
+  `CRIPTA_GLOW` y `CRIPTA_GRAIN`.
 
 ## Notas
 

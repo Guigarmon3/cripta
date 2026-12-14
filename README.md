@@ -116,6 +116,7 @@ Pixel art auténtico dibujado a 480×270 y exportado ×3 NEAREST (1440×810), si
 
 - [Lámina de dirección de arte](docs/arte/cripta-direccion.png)
 - Comparativas antes / después: [combate](docs/arte/comparativa-combate.png) · [menú](docs/arte/comparativa-menu.png) · [jefe](docs/arte/comparativa-jefe.png)
+- Post-proceso: [comparativa con y sin efecto](docs/arte/comparativa-postproceso.png) · [detalle del ritual](docs/arte/detalle-postproceso-ritual.png) · [detalle de la estatua](docs/arte/detalle-postproceso-estatua.png)
 
 ## Decisiones técnicas
 
@@ -128,6 +129,23 @@ El requisito era un juego de escritorio real, portable y muy ligero. Rust compil
 El mundo lógico mide 480x270 y se dibuja directamente en ese objetivo interno con `FilterMode::Nearest`; al escalar a la ventana cada píxel del juego cae en un bloque exacto, sin mezclas ni bordes borrosos. Héroes, enemigos y guardianes usan lienzos de píxeles enteros (40x42 para el héroe y los enemigos normales, 56x58 para los jefes), contorno de 1 píxel, paletas cortas y animación por pasos. La interfaz se dibuja **después** del escalado, en píxeles reales de la ventana. Sus coordenadas siguen expresándose en el espacio virtual de 480x270, pero se multiplican por la escala, así que el texto se rasteriza al tamaño final y se ve nítido a cualquier resolución.
 
 Para la lectura se usa **Silkscreen** (regular y negrita) con filtro Nearest, la misma tipografía pixel de los conceptos; sustituye a Atkinson Hyperlegible. El HUD tiene bandas oscuras de contraste, cabecera con escuadras doradas y una barra inferior con cristal de vida, ranuras de ataque y llaves, para que se lea sobre cualquier suelo.
+
+### Post-proceso en el blit
+
+Al copiar el mundo de 480×270 a la ventana se aplica un material propio (`src/post.rs`): **bloom** de 14 muestras en espiral áurea sobre los píxeles que superan el umbral, **grading** suave (contraste 1,07, saturación 1,10, sombras hacia violeta y luces hacia ámbar) y **grano fílmico** anclado a la rejilla lógica que cambia 12 veces por segundo y disimula el banding. El efecto solo toca el mundo; la interfaz se pinta después, en resolución nativa, y queda limpia. Velas, braseros, el círculo ritual y los proyectiles desprenden luz sin lavar el resto de la escena.
+
+Además, 48 **motas de polvo y brasas** deterministas (`draw_ambient_motes` en `game.rs`) flotan en la cámara con paralaje por profundidad y parpadeo. No guardan estado ni tocan la simulación: dependen del tiempo y de la semilla de la sala.
+
+El coste está medido con el banco interno (`CRIPTA_BENCH=1`, 1200 fotogramas a 1920×1080 sin vsync): **0,70 ms** por fotograma con post frente a **0,64 ms** sin él, unos 0,06 ms de más (1432 frente a 1573 fps). Sigue sobrado para hardware modesto.
+
+Variables de entorno para ajustar el efecto sin recompilar:
+
+| Variable | Por defecto | Efecto |
+|---|---|---|
+| `CRIPTA_POST=0` | activado | Desactiva todo el post-proceso |
+| `CRIPTA_BLOOM` | `1.0` | Intensidad del bloom |
+| `CRIPTA_GLOW` | `0.40` | Umbral de brillo que dispara el bloom |
+| `CRIPTA_GRAIN` | `0.020` | Cantidad de grano |
 
 ### Entrada inmediata y frame variable
 
@@ -159,6 +177,8 @@ Además, en Windows se enlaza la CRT estáticamente (`+crt-static`) para que el 
 ```
 src/
   main.rs      bucle principal, render target, blit, entrada y modo captura
+  post.rs      post-proceso del blit: bloom, grading y grano
+  bench.rs     banco de rendimiento interno (CRIPTA_BENCH)
   game.rs      mazmorra, puertas, combate, ataques equipados, cofres, pactos, tienda, deudas, ecos, mapas, biblioteca, forja, ajustes, UI y menús
   art.rs       paleta fija y dibujo pixel art del terreno: losas, ladrillo, ritual, braseros, estandartes y adornos
   attacks.rs   catálogo de 560 ataques por clase, arquetipo y elemento, escalado y ataques iniciales
@@ -194,10 +214,19 @@ cargo build --release
 
 Las pruebas cubren la lógica pura y el flujo de cada piso. Además, el modo interno `CRIPTA_SHOT` permite renderizar cada pantalla a PNG (`menu`, `play`, `play_cleric`, `play_merchant`, `combat`, `combat_anim`, `combat_anim2`, `aura`, `levelup`, `replace`, `pause`, `dead`, `victory`, `shop`, `locker`, `forge`, `tickets`, `inventory`, `stats`, `map`, `shoproom`, `rest`, `treasure`, `vault`, `doors`, `entry`, `boss`, `boss_idol`, `boss_skin_0`…`boss_skin_11`, `bossintro`, `boss_clear`, `audio`, `library`, `settings`) para revisar la legibilidad sin depender de la entrada del sistema.
 
+El banco de rendimiento dibuja una escena de combate real sin vsync y deja las métricas en `qa/bench.txt`:
+
+```powershell
+$env:CRIPTA_BENCH = "1"
+$env:CRIPTA_BENCH_FRAMES = "1200"   # opcional, 900 por defecto
+.\target\release\cripta.exe
+```
+
 ## Ajustes rápidos
 
 - Dificultad: `base_stats` y `spawn_enemy_at` en `game.rs` (`hp_scale` y `dmg_scale`); la vida enemiga por rangos se calcula en `player_power_bracket`.
 - Ataques equipados: `attacks.rs` (`archetypes`, `stats`, `catalog`), `MAX_EQUIPPED` y el reparto de opciones en `roll_level_choices`.
+- Post-proceso: `src/post.rs` (`u_bloom`, `u_threshold`, `u_grain` y el grading del fragment shader); las motas ambientales están en `draw_ambient_motes` (`game.rs`).
 - Armas y forja: `weapons.rs` (`CLASS_WEAPONS`, costes y requisitos), `apply_weapon` y `forge_action`.
 - Pixel art: `pixel.rs` (`Canvas`, paletas, `draw_hero`, `draw_enemy` y `draw_boss`); los tamaños de lienzo y el anclaje de pies están en `CANVAS_*`, `FEET_Y`, `BOSS_*` y `BOSS_FEET`.
 - Jefes y élites: `base_stats`, `spawn_enemy_at` y el bloque `signature_t` de `update_enemies`.

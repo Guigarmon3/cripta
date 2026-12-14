@@ -18,6 +18,7 @@ use crate::game::{
     DemoInput, Game, LevelChoice, ObstacleKind, PropKind, RoomKind, Screen, View,
 };
 use crate::types::Class;
+use crate::post::PostFx;
 use crate::sprites::{Sprites, VH, VW};
 use crate::ui::{Ui, UiFonts};
 
@@ -989,6 +990,7 @@ pub async fn run(
     sprites: &Sprites,
     fonts: &UiFonts,
     target: &RenderTarget,
+    post: &PostFx,
     sfx: &mut Sfx,
 ) {
     let _ = std::fs::create_dir_all("qa");
@@ -1009,7 +1011,7 @@ pub async fn run(
             mx: -1000.0,
             my: -1000.0,
         };
-        crate::draw_frame(game, sprites, fonts, target);
+        crate::draw_frame(game, sprites, fonts, target, post);
         next_frame().await;
     }
 
@@ -1101,7 +1103,7 @@ pub async fn run(
             my: -1000.0,
         };
 
-        crate::draw_frame(game, sprites, fonts, target);
+        crate::draw_frame(game, sprites, fonts, target, post);
         let ui = Ui::new(fonts, scale, ox, oy, Vec2::ZERO);
         demo.draw(game, sprites, &ui);
 

@@ -8292,6 +8292,8 @@ impl Game {
             );
         }
 
+        self.draw_ambient_motes();
+
         if self.room_fade > 0.0 {
             let a = (self.room_fade / 0.34).clamp(0.0, 1.0) * 0.92;
             draw_rectangle(0.0, 0.0, VW, VH, Color::new(0.01, 0.008, 0.02, a));
@@ -8303,6 +8305,44 @@ impl Game {
                 self.player.hit_flash,
                 self.time,
             );
+        }
+    }
+
+    /// Polvo dorado y brasas que flotan en el aire de la cámara. Son puramente
+    /// decorativas y deterministas: dependen del tiempo y de la semilla de la
+    /// sala, así que no guardan estado ni tocan la simulación.
+    fn draw_ambient_motes(&self) {
+        let accent = self.current_kind().color();
+        let seed = self
+            .rooms
+            .get(self.room_index)
+            .map(|r| r.decor_seed)
+            .unwrap_or(7);
+        let t = self.time;
+        let warm = Color::new(0.99, 0.84, 0.52, 1.0);
+        for i in 0..48u32 {
+            // Profundidad: las motas lejanas son más lentas, pequeñas y tenues.
+            let depth = art::hash(seed, i, 1);
+            let speed = 2.0 + depth * 7.0;
+            let x0 = art::hash(seed, i, 2) * VW;
+            let y0 = art::hash(seed, i, 3) * VH;
+            let sway = (t * (0.35 + depth * 0.9) + i as f32 * 1.7).sin()
+                * (1.5 + art::hash(seed, i, 4) * 5.0);
+            let x = (x0 + sway).rem_euclid(VW);
+            let y = (y0 - t * speed).rem_euclid(VH);
+            let twinkle = 0.55 + 0.45 * (t * (0.8 + depth * 2.2) + i as f32).sin();
+            let a = (0.08 + depth * 0.20) * twinkle;
+            let color = if art::hash(seed, i, 5) > 0.62 {
+                with_alpha(accent, a * 0.9)
+            } else {
+                with_alpha(warm, a)
+            };
+            let s = if art::hash(seed, i, 6) > 0.84 {
+                2.0
+            } else {
+                1.0
+            };
+            draw_rectangle(x.floor(), y.floor(), s, s, color);
         }
     }
 
