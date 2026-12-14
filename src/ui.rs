@@ -8,13 +8,12 @@ pub struct UiFonts {
 impl UiFonts {
     pub fn load() -> Self {
         let mut regular =
-            load_ttf_font_from_bytes(include_bytes!("../assets/AtkinsonHyperlegible-Regular.ttf"))
+            load_ttf_font_from_bytes(include_bytes!("../assets/Silkscreen-Regular.ttf"))
                 .expect("no se pudo cargar la fuente regular");
-        regular.set_filter(FilterMode::Linear);
-        let mut bold =
-            load_ttf_font_from_bytes(include_bytes!("../assets/AtkinsonHyperlegible-Bold.ttf"))
-                .expect("no se pudo cargar la fuente bold");
-        bold.set_filter(FilterMode::Linear);
+        regular.set_filter(FilterMode::Nearest);
+        let mut bold = load_ttf_font_from_bytes(include_bytes!("../assets/Silkscreen-Bold.ttf"))
+            .expect("no se pudo cargar la fuente bold");
+        bold.set_filter(FilterMode::Nearest);
         Self { regular, bold }
     }
 }

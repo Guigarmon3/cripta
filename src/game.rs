@@ -1,3 +1,4 @@
+use crate::art;
 use crate::attacks::{self, AttackDef, AttackKind, EquippedAttack, MAX_EQUIPPED};
 use crate::audio::{EnemyVoice, Sfx, SfxKind};
 use crate::buffs::{self, BuffDef, BuffId, BUFF_COUNT};
@@ -7449,22 +7450,6 @@ impl Game {
         self.draw_room_shell(s);
         self.draw_room_decor(s);
 
-        let (l, r, t, _b) = self.arena();
-        for gx in [l + 18.0, r - 18.0] {
-            let pulse = 1.0 + (self.time * 6.0 + gx).sin() * 0.08;
-            let sz = 64.0 * pulse;
-            draw_texture_ex(
-                &s.glow_white,
-                gx - sz * 0.5,
-                t + 6.0 - sz * 0.5,
-                Color::new(0.42, 0.56, 1.0, 0.26),
-                DrawTextureParams {
-                    dest_size: Some(vec2(sz, sz)),
-                    ..Default::default()
-                },
-            );
-        }
-
         if self.current_kind() == RoomKind::Boss {
             figures::draw_portal(self.portal, self.cleared, self.time);
         }
@@ -8317,192 +8302,23 @@ impl Game {
         let (l, r, t, b) = self.arena();
         let kind = self.current_kind();
         let accent = kind.color();
-        let w = 10.0;
-
-        // Abismo.
-        draw_rectangle(0.0, 0.0, VW, VH, Color::new(0.010, 0.009, 0.020, 1.0));
-        // Polvo de estrellas en los márgenes: la cámara flota en un vacío.
-        for (sx, sy, sz) in [
-            (8.0, 70.0, 0.7),
-            (21.0, 112.0, 0.9),
-            (34.0, 158.0, 0.6),
-            (13.0, 201.0, 0.8),
-            (41.0, 232.0, 0.6),
-            (444.0, 64.0, 0.8),
-            (462.0, 106.0, 0.6),
-            (452.0, 151.0, 1.0),
-            (470.0, 196.0, 0.7),
-            (437.0, 229.0, 0.6),
-            (70.0, 236.0, 0.5),
-            (120.0, 242.0, 0.7),
-            (181.0, 233.0, 0.5),
-            (240.0, 244.0, 0.8),
-            (301.0, 236.0, 0.6),
-            (361.0, 243.0, 0.7),
-            (411.0, 234.0, 0.5),
-        ] {
-            let tw = 0.5 + (self.time * 1.3 + sx * 0.07 + sy * 0.03).sin() * 0.5;
-            draw_circle(sx, sy, sz, with_alpha(C_WHITE, 0.12 + tw * 0.30));
-        }
-
-        // Suelo de losas.
-        draw_rectangle(l, t, r - l, b - t, Color::from_rgba(23, 25, 39, 255));
-        let tile: f32 = 32.0;
-        let mut row = 0;
-        let mut y = t;
-        while y < b {
-            let mut col = 0;
-            let mut x = l;
-            while x < r {
-                if (row + col) % 2 == 0 {
-                    draw_rectangle(
-                        x,
-                        y,
-                        tile.min(r - x),
-                        tile.min(b - y),
-                        Color::from_rgba(27, 30, 46, 255),
-                    );
-                }
-                x += tile;
-                col += 1;
-            }
-            y += tile;
-            row += 1;
-        }
-        let mut x = l;
-        while x <= r + 0.5 {
-            draw_line(x, t, x, b, 0.4, Color::new(0.04, 0.045, 0.075, 0.55));
-            x += tile;
-        }
-        let mut y = t;
-        while y <= b + 0.5 {
-            draw_line(l, y, r, y, 0.4, Color::new(0.04, 0.045, 0.075, 0.55));
-            y += tile;
-        }
-
-        // La cámara del guardián tiene un suelo ritual propio.
-        if kind == RoomKind::Boss {
-            let cx = (l + r) * 0.5;
-            let cy = (t + b) * 0.5;
-            let pulse = 0.70 + (self.time * 1.8).sin() * 0.30;
-            draw_rectangle(l, t, r - l, b - t, Color::from_rgba(36, 14, 24, 48));
-            for radius in [96.0f32, 70.0, 40.0] {
-                draw_circle_lines(cx, cy, radius, 0.9, with_alpha(C_RED, 0.22 * pulse));
-            }
-            for k in 0..12 {
-                let a = k as f32 * std::f32::consts::TAU / 12.0 + self.time * 0.05;
-                let inner = 40.0;
-                let outer = if k % 2 == 0 { 96.0 } else { 70.0 };
-                draw_line(
-                    cx + a.cos() * inner,
-                    cy + a.sin() * inner,
-                    cx + a.cos() * outer,
-                    cy + a.sin() * outer,
-                    0.7,
-                    with_alpha(C_RED, 0.20 * pulse),
-                );
-                let rr = outer + 5.0;
-                draw_circle(
-                    cx + a.cos() * rr,
-                    cy + a.sin() * rr,
-                    1.4,
-                    with_alpha(C_GOLD, 0.30 * pulse),
-                );
-            }
-            draw_circle(cx, cy, 5.0, with_alpha(C_RED, 0.16 * pulse));
-        }
-
-        // Muros de piedra alrededor de la cámara.
-        let (wall, wall_hi) = if kind == RoomKind::Boss {
-            (
-                Color::from_rgba(26, 12, 20, 255),
-                Color::from_rgba(72, 30, 44, 255),
-            )
-        } else {
-            (
-                Color::from_rgba(15, 16, 26, 255),
-                Color::from_rgba(44, 42, 62, 255),
-            )
-        };
-        draw_rectangle(l - w, t - w, (r - l) + w * 2.0, w, wall);
-        draw_rectangle(l - w, b, (r - l) + w * 2.0, w, wall);
-        draw_rectangle(l - w, t, w, b - t, wall);
-        draw_rectangle(r, t, w, b - t, wall);
-        // Hiladas de ladrillo.
-        let mut bx = l - w;
-        while bx < r + w {
-            draw_line(bx, t - w, bx, t, 0.5, with_alpha(wall_hi, 0.55));
-            draw_line(bx, b, bx, b + w, 0.5, with_alpha(wall_hi, 0.55));
-            bx += 16.0;
-        }
-        let mut by = t;
-        while by < b {
-            draw_line(l - w, by, l, by, 0.5, with_alpha(wall_hi, 0.55));
-            draw_line(r, by, r + w, by, 0.5, with_alpha(wall_hi, 0.55));
-            by += 12.0;
-        }
-        // Remate interior y exterior.
-        draw_rectangle_lines(
-            l - w,
-            t - w,
-            (r - l) + w * 2.0,
-            (b - t) + w * 2.0,
-            1.0,
-            with_alpha(C_GOLD, 0.28),
-        );
-        draw_rectangle_lines(l, t, r - l, b - t, 1.0, with_alpha(accent, 0.42));
-
-        // Esquinas con sigilo.
-        for (cx, cy) in [
-            (l + 9.0, t + 9.0),
-            (r - 9.0, t + 9.0),
-            (l + 9.0, b - 9.0),
-            (r - 9.0, b - 9.0),
-        ] {
-            draw_triangle(
-                vec2(cx, cy - 4.0),
-                vec2(cx - 4.0, cy),
-                vec2(cx, cy + 4.0),
-                with_alpha(accent, 0.30),
-            );
-            draw_triangle(
-                vec2(cx, cy - 4.0),
-                vec2(cx + 4.0, cy),
-                vec2(cx, cy + 4.0),
-                with_alpha(accent, 0.30),
-            );
-        }
-
-        // Círculo ritual central.
+        let seed = self
+            .rooms
+            .get(self.room_index)
+            .map(|r| r.decor_seed)
+            .unwrap_or(0);
+        let boss = kind == RoomKind::Boss;
         let cx = (l + r) * 0.5;
         let cy = (t + b) * 0.5;
-        let rad = ((r - l).min(b - t) * 0.30).clamp(22.0, 56.0);
-        draw_circle_lines(cx, cy, rad, 1.0, with_alpha(accent, 0.22));
-        draw_circle_lines(cx, cy, rad * 0.70, 0.7, with_alpha(accent, 0.14));
-        for k in 0..8 {
-            let a = k as f32 * std::f32::consts::FRAC_PI_4 + self.time * 0.05;
-            let (sa, ca) = a.sin_cos();
-            draw_line(
-                cx + ca * rad * 0.86,
-                cy + sa * rad * 0.86,
-                cx + ca * rad * 1.04,
-                cy + sa * rad * 1.04,
-                1.0,
-                with_alpha(accent, 0.30),
-            );
-        }
-        draw_triangle(
-            vec2(cx, cy - 7.0),
-            vec2(cx - 7.0, cy),
-            vec2(cx, cy + 7.0),
-            with_alpha(accent, 0.16),
-        );
-        draw_triangle(
-            vec2(cx, cy - 7.0),
-            vec2(cx + 7.0, cy),
-            vec2(cx, cy + 7.0),
-            with_alpha(accent, 0.16),
-        );
+
+        art::draw_backdrop(self.time, self.floor);
+        art::draw_floor(l, r, t, b, seed, accent, boss);
+
+        // Círculo ritual central: aros dorados, estrella teal y chispas.
+        let rad = ((r - l).min(b - t) * 0.36).clamp(26.0, 62.0);
+        art::draw_ritual(cx, cy, rad, self.time, accent, boss);
+
+        art::draw_walls(l, r, t, b, seed, boss, accent);
     }
 
     fn draw_room_shell(&self, _s: &Sprites) {
@@ -8766,130 +8582,43 @@ impl Game {
         let seed = room.decor_seed;
         let (l, r, t, b) = self.arena();
         let w = r - l;
-        let h = b - t;
         let accent = room.kind.color();
-        let stone_line = Color::new(0.40, 0.37, 0.50, 0.055);
-        let crack = Color::new(0.015, 0.012, 0.025, 0.60);
-        let crack_hi = Color::new(0.62, 0.58, 0.74, 0.075);
+        let kind = room.kind;
 
-        // Losas: retícula irregular que sigue el tamaño de la sala.
-        let cols = (w / 48.0).round().clamp(3.0, 9.0) as u32;
-        let rows = (h / 42.0).round().clamp(2.0, 5.0) as u32;
-        for iy in 1..rows {
-            let y = t + iy as f32 * h / rows as f32;
-            draw_line(l + 10.0, y, r - 10.0, y, 0.6, stone_line);
-        }
-        for ix in 1..cols {
-            let x = l + ix as f32 * w / cols as f32 + (decor_rand(seed, ix) - 0.5) * 12.0;
-            draw_line(x, t + 10.0, x, b - 10.0, 0.6, stone_line);
-        }
+        // Braseros de pie en las esquinas inferiores.
+        art::draw_brazier(l + 15.0, b - 13.0, self.time, 0.0);
+        art::draw_brazier(r - 15.0, b - 13.0, self.time, 1.7);
 
-        // Manchas de humedad y musgo: verdes y azuladas, siempre tenues.
-        for i in 0..4u32 {
-            let x = l + 20.0 + decor_rand(seed, 10 + i) * (w - 40.0);
-            let y = t + 16.0 + decor_rand(seed, 20 + i) * (h - 32.0);
-            let rad = 9.0 + decor_rand(seed, 30 + i) * 15.0;
-            let tone = if i % 2 == 0 {
-                Color::new(0.15, 0.30, 0.20, 1.0)
-            } else {
-                Color::new(0.13, 0.19, 0.30, 1.0)
-            };
-            draw_ellipse(x, y, rad, rad * 0.40, 0.0, with_alpha(tone, 0.09));
-            draw_ellipse(
-                x + rad * 0.28,
-                y + 2.0,
-                rad * 0.58,
-                rad * 0.22,
-                0.0,
-                with_alpha(tone, 0.08),
-            );
+        // Antorchas en la banda superior del muro, lejos de la puerta.
+        let torch_y = (t - 8.0).max(41.0);
+        art::draw_wall_torch(l + 24.0, torch_y, self.time, 0.6);
+        art::draw_wall_torch(r - 24.0, torch_y, self.time, 2.3);
+
+        // Medallones, estandartes y estantes según el alto del muro norte.
+        let wall_room = (t - 35.0).max(0.0);
+        if wall_room >= 12.0 {
+            let my = (t - 35.0) * 0.5 + 35.0;
+            art::draw_medallion(l + w * 0.30, my, seed.wrapping_add(3), self.time);
+            art::draw_medallion(l + w * 0.70, my, seed.wrapping_add(5), self.time);
+        }
+        if wall_room >= 8.0 && kind != RoomKind::Boss {
+            let len = (wall_room * 0.55).clamp(10.0, 22.0);
+            art::draw_banner(l + w * 0.20, 36.0, len, accent, self.time);
+            art::draw_banner(l + w * 0.80, 36.0, len, accent, self.time);
+        }
+        if w > 240.0 {
+            let sy = t + 16.0;
+            art::draw_potion_shelf(l + 16.0, sy, seed.wrapping_add(11), self.time);
+            art::draw_potion_shelf(r - 16.0, sy, seed.wrapping_add(13), self.time);
         }
 
-        // Grietas quebradas: tres por sala, con un filo de luz en el borde.
-        for c in 0..3u32 {
-            let mut x = l + 24.0 + decor_rand(seed, 40 + c) * (w - 48.0);
-            let mut y = t + 22.0 + decor_rand(seed, 50 + c) * (h - 44.0);
-            let mut ang = decor_rand(seed, 60 + c) * std::f32::consts::TAU;
-            for seg in 0..5u32 {
-                let len = 4.0 + decor_rand(seed, 70 + c * 10 + seg) * 7.5;
-                ang += (decor_rand(seed, 80 + c * 10 + seg) - 0.5) * 1.25;
-                let nx = x + ang.cos() * len;
-                let ny = y + ang.sin() * len * 0.55;
-                draw_line(x, y, nx, ny, 1.0 - seg as f32 * 0.11, crack);
-                draw_line(x, y + 0.7, nx, ny + 0.7, 0.5, crack_hi);
-                x = nx;
-                y = ny;
+        // Huesos dispersos, sin tapar el círculo ritual.
+        for i in 0..2u32 {
+            let bx = l + 26.0 + decor_rand(seed, 300 + i) * (w - 52.0);
+            let by = t + 24.0 + decor_rand(seed, 310 + i) * (b - t - 48.0);
+            if (bx - (l + r) * 0.5).abs() > 46.0 || (by - (t + b) * 0.5).abs() > 38.0 {
+                art::draw_bones(bx, by, seed.wrapping_add(i));
             }
-        }
-
-        // Huesos olvidados.
-        let bone = Color::new(0.76, 0.71, 0.60, 0.20);
-        for i in 0..3u32 {
-            let x = l + 30.0 + decor_rand(seed, 100 + i) * (w - 60.0);
-            let y = t + 32.0 + decor_rand(seed, 110 + i) * (h - 54.0);
-            let ang = decor_rand(seed, 120 + i) * std::f32::consts::TAU;
-            let dx = ang.cos() * 4.0;
-            let dy = ang.sin() * 4.0;
-            draw_line(x - dx, y - dy, x + dx, y + dy, 1.3, bone);
-            draw_circle(x - dx, y - dy, 1.1, bone);
-            draw_circle(x + dx, y + dy, 1.1, bone);
-        }
-
-        // Runas circulares: el sello de la cámara, casi borrado.
-        let rx = l + w * (0.34 + decor_rand(seed, 130) * 0.32);
-        let ry = t + h * 0.66;
-        draw_circle_lines(rx, ry, 18.0, 0.7, with_alpha(accent, 0.10));
-        draw_circle_lines(rx, ry, 12.0, 0.5, with_alpha(accent, 0.07));
-        for k in 0..6 {
-            let a = k as f32 * std::f32::consts::TAU / 6.0 + self.time * 0.06;
-            draw_line(
-                rx + a.cos() * 12.0,
-                ry + a.sin() * 12.0,
-                rx + a.cos() * 17.0,
-                ry + a.sin() * 17.0,
-                0.7,
-                with_alpha(accent, 0.11),
-            );
-        }
-
-        // Estandartes raídos en la pared superior, lejos de la puerta.
-        for i in 0..2u32 {
-            let x = l + w * (0.22 + i as f32 * 0.56) + (decor_rand(seed, 140 + i) - 0.5) * 16.0;
-            let len = 15.0 + decor_rand(seed, 150 + i) * 8.0;
-            let cloth = with_alpha(accent, 0.16);
-            draw_line(
-                x - 7.0,
-                t + 3.0,
-                x + 7.0,
-                t + 3.0,
-                1.1,
-                with_alpha(C_GOLD, 0.30),
-            );
-            draw_rectangle(x - 6.0, t + 3.0, 12.0, len, cloth);
-            draw_triangle(
-                vec2(x - 6.0, t + 3.0 + len),
-                vec2(x + 6.0, t + 3.0 + len),
-                vec2(x, t + 7.0 + len),
-                Color::new(0.01, 0.008, 0.02, 0.55),
-            );
-            draw_line(x, t + 5.0, x, t + 2.0 + len, 0.5, with_alpha(accent, 0.22));
-        }
-
-        // Velas en las esquinas inferiores: dos puntos cálidos y su halo.
-        for i in 0..2u32 {
-            let x = if i == 0 { l + 15.0 } else { r - 15.0 };
-            let y = b - 16.0;
-            let flick = 0.8 + (self.time * 9.0 + i as f32 * 2.0).sin() * 0.2;
-            draw_circle(x, y - 4.0, 7.0, Color::new(1.0, 0.72, 0.32, 0.07 * flick));
-            draw_rectangle(
-                x - 1.6,
-                y - 4.0,
-                3.2,
-                6.0,
-                Color::new(0.86, 0.82, 0.70, 0.55),
-            );
-            draw_circle(x, y - 5.2, 1.1 * flick, Color::new(1.0, 0.82, 0.42, 0.85));
-            draw_line(x, y + 2.0, x, y + 4.0, 0.7, with_alpha(C_GOLD, 0.30));
         }
     }
 
@@ -9650,348 +9379,268 @@ impl Game {
     }
 
     fn draw_hud(&self, _s: &Sprites, ui: &Ui) {
-        // Barra superior: experiencia, piso, sala y oleada.
-        ui.rect(0.0, 0.0, VW, 34.0, Color::new(0.020, 0.017, 0.038, 0.90));
-        ui.rect(0.0, 33.0, VW, 1.0, with_alpha(C_GOLD, 0.26));
-        ui.rect(0.0, 34.0, VW, 1.0, Color::new(0.0, 0.0, 0.0, 0.55));
+        let panel = Color::new(0.039, 0.031, 0.071, 0.97);
+        let gold_hi = art::GOLD3;
+        let bone = art::BONE1;
+
+        // ===== Barra superior: piso, sala, dificultad y experiencia =====
+        ui.rect(0.0, 0.0, VW, 34.0, panel);
+        ui.rect(0.0, 33.0, VW, 1.0, art::alpha(art::GOLD2, 0.80));
+        ui.rect(0.0, 34.0, VW, 1.0, Color::new(0.0, 0.0, 0.0, 0.60));
+        // Escuadras doradas en las esquinas superiores.
+        for (cx, left) in [(5.0f32, true), (475.0, false)] {
+            let x = if left { cx } else { cx - 8.0 };
+            ui.rect(x, 4.0, 8.0, 1.0, gold_hi);
+            ui.rect(if left { cx } else { cx - 1.0 }, 4.0, 1.0, 7.0, gold_hi);
+        }
 
         let room_label = match self.rooms.get(self.room_index) {
             Some(r) if r.kind == RoomKind::Vault && r.vault_open => "Bóveda abierta",
             _ => self.current_kind().name(),
         };
-        ui.text_center_shadow(room_label, 13.0, 6.4, self.current_kind().color());
+        let room_upper = room_label.to_uppercase();
+        let rw = ui.measure(&room_upper, 8.0, true);
+        ui.text_shadow(&room_upper, 240.0 - rw * 0.5, 12.5, 8.0, gold_hi, true);
         if self.current_kind() == RoomKind::Combat || self.current_kind() == RoomKind::Boss {
-            ui.text_center_shadow(
-                &format!("Oleada {}/{}", self.wave.max(1), self.waves.max(1)),
-                23.0,
-                5.6,
-                Color::from_rgba(228, 222, 240, 255),
-            );
+            let wave = format!("OLEADA {}/{}", self.wave.max(1), self.waves.max(1));
+            let ww = ui.measure(&wave, 5.2, true);
+            ui.text(&wave, 240.0 - ww * 0.5, 24.0, 5.2, bone);
         } else if self.modifier != Modifier::None {
-            ui.text_center_shadow(self.modifier_name(), 23.0, 5.6, self.modifier_color());
+            let m = self.modifier_name().to_uppercase();
+            let mw = ui.measure(&m, 5.2, true);
+            ui.text(&m, 240.0 - mw * 0.5, 24.0, 5.2, self.modifier_color());
         }
-        ui.text_shadow(
-            &format!("Piso {}", self.floor),
-            8.0,
-            14.0,
-            7.0,
-            C_GOLD,
-            true,
-        );
+
+        ui.text_shadow(&format!("PISO {}", self.floor), 16.0, 12.5, 8.0, gold_hi, true);
+        ui.text(&format!("NV. {}", self.player.level), 16.0, 24.0, 5.2, bone);
+
         let diff = self.difficulty();
         let size_label = self
             .rooms
             .get(self.room_index)
             .map(|r| r.size.name())
             .unwrap_or("Mediana");
-        ui.text_right_shadow(
-            &format!("{} · {}", diff.name(), size_label),
-            472.0,
-            13.0,
-            5.6,
-            diff.color(),
-            true,
+        let right_top = format!(
+            "{} · {}",
+            diff.name().to_uppercase(),
+            size_label.to_uppercase()
         );
-
-        // Experiencia arriba, siempre visible.
-        let xf = (self.player.xp / self.player.xp_next.max(1.0)).clamp(0.0, 1.0);
-        ui.rect(8.0, 27.0, 464.0, 5.0, Color::new(0.025, 0.021, 0.043, 0.96));
-        ui.rect(8.0, 27.0, 464.0 * xf, 5.0, C_PURPLE);
-        ui.rect(8.0, 27.0, 464.0 * xf, 1.5, with_alpha(C_WHITE, 0.22));
-        for i in 1..10 {
-            ui.rect(
-                8.0 + i as f32 * 46.4,
-                27.0,
-                0.5,
-                5.0,
-                Color::new(0.010, 0.008, 0.020, 0.60),
-            );
-        }
-        ui.text_shadow(
-            &format!("Nv. {}", self.player.level),
-            8.0,
+        ui.text_right_shadow(&right_top, 464.0, 12.5, 5.2, art::TEAL2, true);
+        ui.text_right(
+            &format!("{:.0}/{:.0} XP", self.player.xp, self.player.xp_next),
+            464.0,
             24.0,
-            6.2,
-            C_WHITE,
-            true,
-        );
-        ui.text_right_shadow(
-            &format!("{:.0}/{:.0} xp", self.player.xp, self.player.xp_next),
-            472.0,
-            24.0,
-            5.6,
-            Color::from_rgba(205, 198, 225, 255),
+            5.0,
+            bone,
             false,
         );
 
-        // Barra inferior: vida, esquiva, llaves, oro y ataques equipados.
-        ui.rect(0.0, 238.0, VW, 32.0, Color::new(0.020, 0.017, 0.038, 0.92));
-        ui.rect(0.0, 238.0, VW, 1.0, with_alpha(C_GOLD, 0.20));
+        // Barra de experiencia fina al pie de la cabecera.
+        let xf = (self.player.xp / self.player.xp_next.max(1.0)).clamp(0.0, 1.0);
+        ui.rect(11.0, 27.5, 458.0, 3.5, art::INK);
+        ui.rect(11.0, 27.5, 458.0 * xf, 3.5, art::VIOLET2);
+        ui.rect(11.0, 27.5, 458.0 * xf, 1.0, art::alpha(art::VIOLET3, 0.85));
+        for i in 1..10 {
+            ui.rect(11.0 + i as f32 * 45.8, 27.5, 0.6, 3.5, art::alpha(art::VOID, 0.75));
+        }
 
+        // ===== Barra inferior: héroe, vida, esquiva, ataques y oro =====
+        ui.rect(0.0, 238.0, VW, 32.0, panel);
+        ui.rect(0.0, 238.0, VW, 1.0, art::alpha(art::GOLD2, 0.85));
+        ui.rect(0.0, 239.0, VW, 1.0, art::alpha(art::VOID, 0.65));
+
+        // Cristal teal de la izquierda.
+        let (kx, ky) = (17.0f32, 254.0f32);
+        ui.triangle(vec2(kx, ky - 9.0), vec2(kx - 5.5, ky), vec2(kx, ky + 9.0), art::TEAL1);
+        ui.triangle(vec2(kx, ky - 9.0), vec2(kx + 5.5, ky), vec2(kx, ky + 9.0), art::TEAL2);
+        ui.triangle(vec2(kx, ky - 9.0), vec2(kx - 5.5, ky), vec2(kx, ky), art::TEAL2);
+        ui.triangle(vec2(kx, ky - 9.0), vec2(kx, ky), vec2(kx + 2.0, ky - 4.0), art::TEAL3);
+        ui.rect(kx - 1.0, ky - 4.0, 1.0, 6.0, art::alpha(art::TEAL3, 0.85));
+        ui.rect(kx - 2.0, ky, 2.0, 1.0, art::alpha(art::TEAL0, 0.9));
+
+        // Nombre, nivel y cifras de vida.
+        let hero_name = self.meta.name.to_uppercase();
+        ui.text_shadow(&hero_name, 30.0, 248.5, 7.4, gold_hi, true);
+        let nw = ui.measure(&hero_name, 7.4, true);
+        let lvl = format!("NIVEL {}", self.player.level);
+        let lvl_x = (30.0 + nw + 7.0).min(104.0);
+        ui.text(&lvl, lvl_x, 248.5, 4.6, bone);
+        ui.text_right(
+            &format!("{:.0}/{:.0}", self.player.hp, self.player.max_hp),
+            204.0,
+            248.5,
+            5.0,
+            art::BONE2,
+            true,
+        );
+
+        // Vida: barra segmentada roja con fondo sangre.
         let hp_frac = (self.player.hp / self.player.max_hp.max(1.0)).clamp(0.0, 1.0);
         let hp_col = if hp_frac < 0.30 {
-            C_RED
+            Color::from_rgba(235, 110, 92, 255)
         } else if hp_frac < 0.55 {
             Color::from_rgba(226, 150, 70, 255)
         } else {
-            Color::from_rgba(196, 68, 78, 255)
+            art::BLOOD2
         };
-        let sx = 16.0;
-        let sy = 252.0;
-        ui.triangle(
-            vec2(sx, sy - 6.5),
-            vec2(sx - 5.5, sy),
-            vec2(sx, sy + 6.5),
-            with_alpha(hp_col, 0.90),
-        );
-        ui.triangle(
-            vec2(sx, sy - 6.5),
-            vec2(sx + 5.5, sy),
-            vec2(sx, sy + 6.5),
-            with_alpha(hp_col, 0.90),
-        );
-        ui.triangle(
-            vec2(sx, sy - 3.0),
-            vec2(sx - 2.4, sy),
-            vec2(sx, sy + 3.0),
-            with_alpha(C_WHITE, 0.55),
-        );
-        ui.triangle(
-            vec2(sx, sy - 3.0),
-            vec2(sx + 2.4, sy),
-            vec2(sx, sy + 3.0),
-            with_alpha(C_WHITE, 0.55),
-        );
-        let bx = 28.0;
-        let bw = 104.0;
-        let segs = 10;
-        let gap = 1.2;
-        let seg_w = (bw - gap * (segs as f32 - 1.0)) / segs as f32;
-        for i in 0..segs {
-            let x = bx + i as f32 * (seg_w + gap);
-            ui.rect(x, 245.0, seg_w, 9.0, Color::new(0.025, 0.021, 0.043, 0.96));
-            let fill = (hp_frac * segs as f32 - i as f32).clamp(0.0, 1.0);
-            if fill > 0.0 {
-                ui.rect(x, 246.0, seg_w * fill, 7.0, hp_col);
-                ui.rect(x, 246.0, seg_w * fill, 1.6, with_alpha(C_WHITE, 0.22));
-            }
+        let (hx, hy, hw, hh) = (30.0f32, 251.5f32, 140.0f32, 7.0f32);
+        ui.rect(hx, hy, hw, hh, art::BLOOD0);
+        ui.rect(hx, hy, hw * hp_frac, hh, hp_col);
+        ui.rect(hx, hy, hw * hp_frac, 1.6, art::alpha(art::BLOOD3, 0.85));
+        for i in 1..10 {
+            ui.rect(hx + i as f32 * 14.0 - 0.5, hy, 1.0, hh, art::alpha(art::INK, 0.85));
         }
-        ui.text_shadow(
-            &format!("{:.0}/{:.0}", self.player.hp, self.player.max_hp),
-            138.0,
-            253.0,
-            6.6,
-            C_WHITE,
-            false,
-        );
-        let df = 1.0 - (self.player.dash_cd / self.player.dash_cd_max.max(0.1)).clamp(0.0, 1.0);
-        ui.rect(
-            28.0,
-            259.0,
-            72.0,
-            3.2,
-            Color::new(0.025, 0.021, 0.043, 0.96),
-        );
-        ui.rect(28.0, 259.0, 72.0 * df, 3.2, C_CYAN);
-        ui.text(
-            "Esquiva",
-            104.0,
-            262.0,
-            5.2,
-            Color::from_rgba(185, 220, 235, 255),
-        );
+        ui.rect_lines(hx, hy, hw, hh, 0.5, art::alpha(art::INK, 0.95));
 
-        // Ataques equipados: seis huecos, con su icono y nivel.
+        // Esquiva: barra teal bajo la vida.
+        let df = 1.0 - (self.player.dash_cd / self.player.dash_cd_max.max(0.1)).clamp(0.0, 1.0);
+        ui.rect(30.0, 261.0, 76.0, 3.0, art::alpha(art::TEAL0, 0.95));
+        ui.rect(30.0, 261.0, 76.0 * df, 3.0, art::TEAL2);
+        ui.rect(30.0, 261.0, 76.0 * df, 1.0, art::TEAL3);
+        ui.text("ESQUIVA", 110.0, 264.0, 4.8, art::TEAL3);
+
+        // Ataques equipados: seis huecos con marco dorado doble.
         for i in 0..MAX_EQUIPPED {
-            let x = 178.0 + i as f32 * 20.0;
+            let x = 214.0 + i as f32 * 22.0;
             let y = 245.0;
-            ui.rect(x, y, 18.0, 18.0, Color::new(0.035, 0.028, 0.055, 0.96));
+            let sz = 19.0;
             if let Some(e) = self.equipped_attacks.get(i) {
                 let d = &self.attacks[e.def];
-                ui.rect_lines(x, y, 18.0, 18.0, 0.8, with_alpha(d.color, 0.75));
+                ui.rect(x, y, sz, sz, Color::new(0.075, 0.059, 0.115, 0.98));
+                ui.rect_lines(x, y, sz, sz, 1.0, art::GOLD2);
+                ui.rect_lines(x + 2.0, y + 2.0, sz - 4.0, sz - 4.0, 0.5, art::alpha(art::GOLD0, 0.85));
                 self.draw_attack_icon(
                     ui,
                     LevelChoice::NewAttack(e.def),
-                    x + 9.0,
-                    y + 8.0,
+                    x + sz * 0.5,
+                    y + sz * 0.5 - 0.5,
                     d.color,
                     0.95,
                 );
                 ui.text_right(
                     &format!("{}", e.level),
-                    x + 17.0,
-                    y + 17.0,
-                    4.4,
-                    with_alpha(C_WHITE, 0.9),
+                    x + sz - 2.0,
+                    y + sz - 2.5,
+                    4.2,
+                    art::alpha(C_WHITE, 0.95),
                     true,
                 );
             } else {
-                // Hueco vacío: panel grabado con muesca central.
-                ui.rect_lines(x, y, 18.0, 18.0, 0.5, with_alpha(C_WHITE, 0.10));
-                ui.rect(
-                    x + 2.0,
-                    y + 2.0,
-                    14.0,
-                    14.0,
-                    Color::new(0.020, 0.016, 0.034, 0.90),
-                );
-                ui.rect_lines(
-                    x + 2.0,
-                    y + 2.0,
-                    14.0,
-                    14.0,
-                    0.5,
-                    Color::new(0.0, 0.0, 0.0, 0.65),
-                );
-                ui.rect(x + 6.5, y + 8.5, 5.0, 1.0, with_alpha(C_WHITE, 0.09));
+                ui.rect(x, y, sz, sz, Color::new(0.031, 0.024, 0.051, 0.96));
+                ui.rect_lines(x, y, sz, sz, 0.8, art::alpha(art::GOLD0, 0.90));
+                ui.rect_lines(x + 2.0, y + 2.0, sz - 4.0, sz - 4.0, 0.5, art::alpha(art::STONE_LO, 0.95));
+                ui.rect(x + 7.0, y + 9.0, 5.0, 1.0, art::alpha(art::STONE_HI, 0.35));
             }
         }
 
-        // Llaves.
-        draw_ui_key(
-            ui,
-            vec2(314.0, 250.0),
-            4.4,
-            if self.keys > 0 {
-                C_GOLD
-            } else {
-                Color::from_rgba(150, 146, 160, 255)
-            },
-            1.0,
-        );
-        ui.text_shadow(
-            &format!("{}", self.keys),
-            321.0,
-            255.0,
-            6.8,
-            if self.keys > 0 {
-                C_GOLD
-            } else {
-                Color::from_rgba(150, 146, 160, 255)
-            },
-            true,
-        );
-        draw_black_key_marker(ui, 342.0, 248.0, 0.80, 1.0);
-        ui.text_shadow(
-            &format!("{}", self.special_keys),
-            349.0,
-            255.0,
-            6.8,
-            if self.special_keys > 0 {
-                C_PURPLE
-            } else {
-                Color::from_rgba(150, 146, 160, 255)
-            },
-            true,
-        );
+        // Llaves normales y llaves negras.
+        let key_col = if self.keys > 0 { art::GOLD2 } else { art::BONE0 };
+        draw_ui_key(ui, vec2(350.0, 252.5), 4.4, key_col, 1.0);
+        ui.text_shadow(&format!("{}", self.keys), 357.0, 256.0, 6.2, key_col, true);
+        let black_col = if self.special_keys > 0 {
+            art::VIOLET3
+        } else {
+            art::BONE0
+        };
+        draw_black_key_marker(ui, 376.0, 250.5, 0.85, 1.0);
+        ui.text_shadow(&format!("{}", self.special_keys), 383.0, 256.0, 6.2, black_col, true);
 
-        // Oro y peso.
+        // Oro y peso/objetivo.
         let gold_text = format!("{}", self.player.gold);
         let gw = ui.measure(&gold_text, 7.6, true);
-        draw_ui_coin(ui, vec2(458.0 - gw - 10.0, 250.0), 4.4, 1.0);
-        ui.text_right_shadow(&gold_text, 468.0, 256.0, 7.6, C_GOLD, true);
+        draw_ui_coin(ui, vec2(469.0 - gw - 9.0, 250.5), 4.6, 1.0);
+        ui.text_right_shadow(&gold_text, 469.0, 255.0, 7.6, art::GOLD3, true);
         let weight = self.gold_weight();
         let info = if self.debt > 0 {
-            format!("Deuda {}", self.debt)
+            format!("DEUDA {}", self.debt)
         } else {
-            format!("Obj. {}  ·  Peso {:.0}%", self.items.len(), weight * 100.0)
+            format!("OBJ. {} · PESO {:.0}%", self.items.len(), weight * 100.0)
         };
-        ui.text_right_shadow(
+        ui.text_right(
             &info,
-            468.0,
+            469.0,
             266.0,
-            4.8,
+            4.4,
             if self.debt > 0 {
-                C_RED
+                art::BLOOD3
             } else if weight > 0.55 {
-                C_GOLD
+                art::GOLD2
             } else {
-                Color::from_rgba(210, 204, 228, 255)
+                bone
             },
             false,
         );
 
         self.draw_minimap(ui);
 
+        // Barra del guardián: placa oscura con nombre y vida segmentada.
         if self.boss_intro_t <= 0.0 {
             if let Some(b) = self.enemies.iter().find(|e| e.boss && !e.dead) {
-                ui.rect(
-                    136.0,
-                    38.0,
-                    208.0,
-                    10.0,
-                    Color::new(0.020, 0.017, 0.038, 0.94),
-                );
-                ui.rect_lines(136.0, 38.0, 208.0, 10.0, 0.6, with_alpha(C_GOLD, 0.30));
-                ui.rect(140.0, 40.0, 200.0, 6.0, Color::new(0.03, 0.025, 0.05, 0.92));
-                ui.rect(
-                    140.0,
-                    40.0,
-                    200.0 * (b.hp / b.max_hp).clamp(0.0, 1.0),
-                    6.0,
-                    C_RED,
-                );
-                ui.rect(
-                    140.0,
-                    40.0,
-                    200.0 * (b.hp / b.max_hp).clamp(0.0, 1.0),
-                    2.0,
-                    with_alpha(C_WHITE, 0.20),
-                );
-                ui.text_center_shadow(&b.name, 39.2, 4.8, C_WHITE);
+                let bx = 132.0;
+                let bw = 216.0;
+                ui.rect(bx, 37.0, bw, 17.0, Color::new(0.031, 0.024, 0.051, 0.95));
+                ui.rect_lines(bx, 37.0, bw, 17.0, 0.7, art::alpha(art::GOLD1, 0.85));
+                let name = b.name.to_uppercase();
+                let nw = ui.measure(&name, 5.2, true);
+                ui.text_shadow(&name, 240.0 - nw * 0.5, 45.5, 5.2, art::BONE2, true);
+                let (hx, hy, hw, hh) = (136.0f32, 47.5f32, 208.0f32, 4.5f32);
+                ui.rect(hx, hy, hw, hh, art::BLOOD0);
+                let frac = (b.hp / b.max_hp).clamp(0.0, 1.0);
+                ui.rect(hx, hy, hw * frac, hh, art::BLOOD2);
+                ui.rect(hx, hy, hw * frac, 1.2, art::alpha(art::BLOOD3, 0.9));
+                for i in 1..10 {
+                    ui.rect(hx + i as f32 * (hw / 10.0) - 0.3, hy, 0.6, hh, art::alpha(art::INK, 0.85));
+                }
             }
         }
     }
 
-    /// Brújula de la cripta: un disco de navegación con las salas exploradas
+    /// Brújula de la cripta    /// Brújula de la cripta: un disco de navegación con las salas exploradas
     /// como puntos de luz, no una rejilla de habitaciones.
     fn draw_minimap(&self, ui: &Ui) {
         if self.rooms.len() < 5 {
             return;
         }
         let cx = 430.0;
-        let cy = 84.0;
+        let cy = 82.0;
         let rad = 30.0;
-        ui.circle(cx, cy, rad, Color::new(0.012, 0.011, 0.026, 0.82));
-        draw_circle_lines(
-            ui.x(cx),
-            ui.y(cy),
-            ui.s(rad),
-            ui.s(0.9),
-            with_alpha(C_GOLD, 0.38),
-        );
-        draw_circle_lines(
-            ui.x(cx),
-            ui.y(cy),
-            ui.s(rad - 4.0),
-            ui.s(0.5),
-            with_alpha(C_GOLD, 0.16),
-        );
-        for k in 0..4 {
-            let a = k as f32 * std::f32::consts::FRAC_PI_2;
+        // Disco oscuro y aro dorado doble.
+        ui.circle(cx, cy, rad, Color::new(0.039, 0.031, 0.071, 0.94));
+        draw_circle_lines(ui.x(cx), ui.y(cy), ui.s(rad), ui.s(1.4), art::GOLD2);
+        draw_circle_lines(ui.x(cx), ui.y(cy), ui.s(rad - 1.7), ui.s(0.6), art::GOLD0);
+        draw_circle_lines(ui.x(cx), ui.y(cy), ui.s(rad - 4.2), ui.s(0.5), art::alpha(art::GOLD1, 0.45));
+        // Marcas cardinales.
+        for k in 0..8 {
+            let a = k as f32 * std::f32::consts::TAU / 8.0;
             let (sa, ca) = a.sin_cos();
+            let inner = if k % 2 == 0 { rad - 4.6 } else { rad - 3.0 };
             ui.line(
-                cx + ca * (rad - 3.5),
-                cy + sa * (rad - 3.5),
+                cx + ca * inner,
+                cy + sa * inner,
                 cx + ca * (rad - 1.0),
                 cy + sa * (rad - 1.0),
-                0.8,
-                with_alpha(C_GOLD, 0.45),
+                if k % 2 == 0 { 1.0 } else { 0.5 },
+                art::alpha(art::GOLD2, 0.70),
             );
         }
+        // Flecha y letra N.
         ui.triangle(
-            vec2(cx, cy - rad + 1.5),
-            vec2(cx - 2.0, cy - rad + 4.5),
-            vec2(cx + 2.0, cy - rad + 4.5),
-            with_alpha(C_GOLD, 0.70),
+            vec2(cx, cy - rad + 2.0),
+            vec2(cx - 2.2, cy - rad + 5.2),
+            vec2(cx + 2.2, cy - rad + 5.2),
+            art::GOLD3,
         );
+        let nw = ui.measure("N", 4.6, true);
+        ui.text_bold("N", cx - nw * 0.5, cy + rad - 4.0, 4.6, art::GOLD2, true);
 
         let minx = self.rooms.iter().map(|r| r.gx).min().unwrap_or(0);
         let maxx = self.rooms.iter().map(|r| r.gx).max().unwrap_or(0);
         let miny = self.rooms.iter().map(|r| r.gy).min().unwrap_or(0);
         let maxy = self.rooms.iter().map(|r| r.gy).max().unwrap_or(0);
         let span = ((maxx - minx).max(maxy - miny)).max(1) as f32;
-        let step = (rad - 8.0) / span;
+        // El medio span es lo que se aparta una sala del centro, así que
+        // el paso se calcula sobre él para llenar el círculo de verdad.
+        let step = (rad - 8.0) / (span * 0.5);
         let ox = cx - (minx + maxx) as f32 * 0.5 * step;
         let oy = cy - (miny + maxy) as f32 * 0.5 * step;
         let node = |room: &Room| vec2(ox + room.gx as f32 * step, oy + room.gy as f32 * step);
@@ -10004,7 +9653,7 @@ impl Game {
             })
         };
 
-        // Hilos entre salas conocidas.
+        // Pasillos entre salas conocidas.
         for room in &self.rooms {
             if !room.visited && !adjacent_visited(room) {
                 continue;
@@ -10033,73 +9682,76 @@ impl Game {
                         a.y,
                         ex,
                         ey,
-                        if known { 0.8 } else { 0.5 },
+                        if known { 1.2 } else { 0.6 },
                         if known {
-                            with_alpha(C_GOLD, 0.30)
+                            art::alpha(art::GOLD1, 0.80)
                         } else {
-                            with_alpha(C_WHITE, 0.12)
+                            art::alpha(art::BONE0, 0.35)
                         },
                     );
                 }
             }
         }
 
+        // Salas como casillas de piedra dentro de la brújula.
+        let (rw, rh) = (5.2f32, 4.0f32);
         for (i, room) in self.rooms.iter().enumerate() {
             let p = node(room);
             if !room.visited {
                 if room.kind == RoomKind::Vault {
-                    // La bóveda se anuncia como llave negra; abierta, como candado.
                     if room.vault_open {
-                        draw_open_lock_marker(ui, p.x, p.y, 1.1, 0.90);
+                        draw_open_lock_marker(ui, p.x, p.y, 1.0, 0.90);
                     } else {
                         draw_black_key_marker(ui, p.x, p.y, 0.62, 0.95);
                     }
                 } else if adjacent_visited(room) {
-                    draw_circle_lines(
-                        ui.x(p.x),
-                        ui.y(p.y),
-                        ui.s(1.5),
-                        ui.s(0.5),
-                        with_alpha(C_WHITE, 0.22),
+                    ui.rect_lines(
+                        p.x - rw * 0.5,
+                        p.y - rh * 0.5,
+                        rw,
+                        rh,
+                        0.5,
+                        art::alpha(art::BONE0, 0.40),
                     );
                 }
                 continue;
             }
-            let c = room.kind.color();
-            ui.circle(p.x, p.y, 3.4, with_alpha(c, 0.16));
-            ui.circle(p.x, p.y, 1.35, c);
-            // Pequeños destellos de constelación alrededor de la sala.
-            for k in 0..3 {
-                let ang = self.time * 0.5 + k as f32 * 2.1 + p.x * 0.05;
-                ui.circle(
-                    p.x + ang.cos() * 3.4,
-                    p.y + ang.sin() * 3.4,
-                    0.35,
-                    with_alpha(c, 0.50),
+            let current = i == self.room_index;
+            let fill = if current {
+                art::TEAL0
+            } else {
+                Color::new(0.085, 0.073, 0.125, 0.98)
+            };
+            let edge = if current {
+                art::TEAL2
+            } else {
+                room.kind.color()
+            };
+            ui.rect(p.x - rw * 0.5, p.y - rh * 0.5, rw, rh, fill);
+            ui.rect_lines(p.x - rw * 0.5, p.y - rh * 0.5, rw, rh, if current { 1.0 } else { 0.7 }, edge);
+            if current {
+                let pulse = 0.55 + (self.time * 4.0).sin() * 0.25;
+                ui.rect_lines(
+                    p.x - rw * 0.5 - 1.2,
+                    p.y - rh * 0.5 - 1.2,
+                    rw + 2.4,
+                    rh + 2.4,
+                    0.5,
+                    art::alpha(art::GOLD2, 0.35 + pulse * 0.45),
                 );
             }
             if room.has_chest && !room.chest_opened {
-                ui.circle(p.x + 1.8, p.y - 1.8, 0.8, C_GOLD);
+                ui.rect(p.x + rw * 0.5 - 2.0, p.y - rh * 0.5, 2.0, 2.0, art::GOLD3);
             }
             if room.kind == RoomKind::Vault {
                 if room.vault_open {
-                    draw_open_lock_marker(ui, p.x, p.y, 1.0, 0.95);
+                    draw_open_lock_marker(ui, p.x, p.y, 0.95, 0.95);
                 } else {
-                    draw_black_key_marker(ui, p.x, p.y, 0.60, 0.95);
+                    draw_black_key_marker(ui, p.x, p.y, 0.58, 0.95);
                 }
             }
             if room.locked.iter().any(|&l| l) && room.kind != RoomKind::Vault {
-                ui.circle(p.x - 1.9, p.y - 1.9, 0.8, C_GOLD);
-            }
-            if i == self.room_index {
-                let pulse = 0.55 + (self.time * 4.0).sin() * 0.25;
-                draw_circle_lines(
-                    ui.x(p.x),
-                    ui.y(p.y),
-                    ui.s(3.4 + pulse * 1.2),
-                    ui.s(0.9),
-                    with_alpha(C_GOLD, 0.85),
-                );
+                ui.rect(p.x - rw * 0.5, p.y - rh * 0.5, 2.2, 2.2, art::GOLD2);
             }
         }
     }
@@ -10479,18 +10131,33 @@ impl Game {
             pr.w,
             pr.h,
             if hover {
-                Color::new(0.16, 0.12, 0.06, 0.99)
+                Color::new(0.242, 0.180, 0.075, 1.0)
             } else {
-                Color::new(0.11, 0.085, 0.05, 0.98)
+                Color::new(0.165, 0.122, 0.051, 1.0)
             },
         );
+        // Brillo superior y sombra inferior: el botón parece labrado.
+        ui.rect(pr.x + 1.4, pr.y + 1.4, pr.w - 2.8, 0.8, with_alpha(C_GOLD, 0.28));
+        ui.rect(
+            pr.x + 1.4,
+            pr.y + pr.h - 2.2,
+            pr.w - 2.8,
+            0.8,
+            Color::new(0.03, 0.022, 0.008, 0.75),
+        );
+        // Escuadras en las cuatro esquinas.
+        for (dx, dy) in [(0.0, 0.0), (1.0, 0.0), (0.0, 1.0), (1.0, 1.0)] {
+            let cx = pr.x + 3.0 + dx * (pr.w - 6.0);
+            let cy = pr.y + 3.0 + dy * (pr.h - 6.0);
+            ui.rect(cx - 0.5, cy - 0.5, 1.0, 1.0, C_GOLD);
+        }
         ui.rect_lines(
             pr.x,
             pr.y,
             pr.w,
             pr.h,
-            1.4,
-            with_alpha(C_GOLD, 0.60 + 0.30 * pulse),
+            1.2,
+            with_alpha(C_GOLD, 0.72 + 0.28 * pulse),
         );
         let label = "DESCENDER";
         let lw = ui.measure(label, 8.0, true);

@@ -104,15 +104,15 @@ Todas las acciones de los menús también funcionan con el cursor. La pantalla *
 
 CRIPTA no transcurre en sótanos de ladrillo. Cada piso es una necrópolis suspendida en un abismo de polvo estelar: cámaras de piedra que flotan como plataformas a distintas alturas, sellos rúnicos en las esquinas, un círculo ritual en el centro y puertas de piedra de dos hojas que se cierran de golpe cuando empieza el combate. La interfaz abandona los corazones y la rejilla de habitaciones: la vida es un sigilo de cristal agrietado, el minimapa es una brújula de nodos, el mapa completo es la **Carta de la cripta** (una constelación de salas y líneas que se dibujan), los proyectiles aliados son astillas de luz y los enemigos, orbes sellados con un aro elemental. Los pactos aceptados orbitan al personaje como marcas permanentes. Los objetos de vida máxima son sellos y núcleos de cristal, no corazones.
 
-## Dirección de arte propuesta
+## Dirección de arte
 
-> **Propuesta pendiente de aprobación.** El juego aún no se ha modificado: estos conceptos enseñan la dirección visual antes de tocar código ni assets. Más detalle en [`docs/arte/`](docs/arte/README.md).
+> **Aplicada en el juego.** Los conceptos de `docs/arte/` sirvieron para aprobar la dirección visual y ya están implementados: terreno y decoración procedurales en `src/art.rs`, HUD y minimapa rediseñados y UI en Silkscreen. Se conservan como referencia de la dirección. Más detalle en [`docs/arte/`](docs/arte/README.md).
 
 | Combate | Menú | Guardián |
 |---|---|---|
 | ![Combate](docs/arte/cripta-combate-pixel@3x.png) | ![Menú](docs/arte/cripta-menu-pixel@3x.png) | ![Guardián](docs/arte/cripta-jefe-pixel@3x.png) |
 
-Pixel art auténtico dibujado a 480×270 y exportado ×3 NEAREST (1440×810), sin filtros sobre capturas: paleta fija de 71 colores, luz emisiva con tramado Bayer, losas de 32×32, sprites más grandes y detallados y UI en Silkscreen.
+Pixel art auténtico dibujado a 480×270 y exportado ×3 NEAREST (1440×810), sin filtros sobre capturas: paleta fija de 71 colores, luz emisiva con tramado Bayer, losas de 32×32 y UI en Silkscreen. El juego reutiliza sus sprites pixel art y dibuja el resto del escenario con la misma paleta.
 
 - [Lámina de dirección de arte](docs/arte/cripta-direccion.png)
 - Comparativas antes / después: [combate](docs/arte/comparativa-combate.png) · [menú](docs/arte/comparativa-menu.png) · [jefe](docs/arte/comparativa-jefe.png)
@@ -127,7 +127,7 @@ El requisito era un juego de escritorio real, portable y muy ligero. Rust compil
 
 El mundo lógico mide 480x270 y se dibuja directamente en ese objetivo interno con `FilterMode::Nearest`; al escalar a la ventana cada píxel del juego cae en un bloque exacto, sin mezclas ni bordes borrosos. Héroes, enemigos y guardianes usan lienzos de píxeles enteros (40x42 para el héroe y los enemigos normales, 56x58 para los jefes), contorno de 1 píxel, paletas cortas y animación por pasos. La interfaz se dibuja **después** del escalado, en píxeles reales de la ventana. Sus coordenadas siguen expresándose en el espacio virtual de 480x270, pero se multiplican por la escala, así que el texto se rasteriza al tamaño final y se ve nítido a cualquier resolución.
 
-Para la lectura se usa **Atkinson Hyperlegible** (regular y negrita), una fuente diseñada para maximizar la distinción entre caracteres. Los textos van en minúsculas y con acentos, y el HUD tiene bandas oscuras de contraste para que se lea sobre cualquier suelo.
+Para la lectura se usa **Silkscreen** (regular y negrita) con filtro Nearest, la misma tipografía pixel de los conceptos; sustituye a Atkinson Hyperlegible. El HUD tiene bandas oscuras de contraste, cabecera con escuadras doradas y una barra inferior con cristal de vida, ranuras de ataque y llaves, para que se lea sobre cualquier suelo.
 
 ### Entrada inmediata y frame variable
 
@@ -135,7 +135,7 @@ La lógica se actualiza una vez por fotograma con el tiempo real transcurrido, l
 
 ### Todo procedural (salvo la fuente)
 
-Sprites pixel art, fondo, viñeta, resplandores y efectos se generan al arrancar desde código; los sonidos y la música se sintetizan en memoria como WAV. La música tiene cuatro capas instrumentales y cada arquetipo enemigo aporta un motivo vocal corto; todo se mezcla con los efectos en tres volúmenes independientes antes de llegar al dispositivo. Las dos variantes de Atkinson Hyperlegible van incrustadas en el binario con `include_bytes!`, así que no hace falta instalar fuentes ni llevar archivos sueltos. La licencia SIL OFL está incluida en `assets/OFL.txt`.
+Sprites pixel art, fondo, viñeta, resplandores y efectos se generan al arrancar desde código; los sonidos y la música se sintetizan en memoria como WAV. La música tiene cuatro capas instrumentales y cada arquetipo enemigo aporta un motivo vocal corto; todo se mezcla con los efectos en tres volúmenes independientes antes de llegar al dispositivo. Las dos variantes de Silkscreen van incrustadas en el binario con `include_bytes!`, así que no hace falta instalar fuentes ni llevar archivos sueltos. La licencia SIL OFL está incluida en `assets/OFL.txt`.
 
 ### Guardado portable
 
@@ -160,6 +160,7 @@ Además, en Windows se enlaza la CRT estáticamente (`+crt-static`) para que el 
 src/
   main.rs      bucle principal, render target, blit, entrada y modo captura
   game.rs      mazmorra, puertas, combate, ataques equipados, cofres, pactos, tienda, deudas, ecos, mapas, biblioteca, forja, ajustes, UI y menús
+  art.rs       paleta fija y dibujo pixel art del terreno: losas, ladrillo, ritual, braseros, estandartes y adornos
   attacks.rs   catálogo de 560 ataques por clase, arquetipo y elemento, escalado y ataques iniciales
   weapons.rs   catálogo de 21 armas, efectos pasivos y etiquetas de la forja
   ui.rs        fuente nativa, medidas, texto, paneles y formas
@@ -171,6 +172,8 @@ src/
   save.rs      metaprogresión, deuda, ecos, cosméticos, contratos, armas, teclas, volúmenes y persistencia
   types.rs     clases, rarezas y RNG xorshift
 assets/
+  Silkscreen-Regular.ttf
+  Silkscreen-Bold.ttf
   AtkinsonHyperlegible-Regular.ttf
   AtkinsonHyperlegible-Bold.ttf
   OFL.txt
