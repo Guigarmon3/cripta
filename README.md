@@ -104,6 +104,19 @@ Todas las acciones de los menús también funcionan con el cursor. La pantalla *
 
 CRIPTA no transcurre en sótanos de ladrillo. Cada piso es una necrópolis suspendida en un abismo de polvo estelar: cámaras de piedra que flotan como plataformas a distintas alturas, sellos rúnicos en las esquinas, un círculo ritual en el centro y puertas de piedra de dos hojas que se cierran de golpe cuando empieza el combate. La interfaz abandona los corazones y la rejilla de habitaciones: la vida es un sigilo de cristal agrietado, el minimapa es una brújula de nodos, el mapa completo es la **Carta de la cripta** (una constelación de salas y líneas que se dibujan), los proyectiles aliados son astillas de luz y los enemigos, orbes sellados con un aro elemental. Los pactos aceptados orbitan al personaje como marcas permanentes. Los objetos de vida máxima son sellos y núcleos de cristal, no corazones.
 
+## Dirección de arte propuesta
+
+> **Propuesta pendiente de aprobación.** El juego aún no se ha modificado: estos conceptos enseñan la dirección visual antes de tocar código ni assets. Más detalle en [`docs/arte/`](docs/arte/README.md).
+
+| Combate | Menú | Guardián |
+|---|---|---|
+| ![Combate](docs/arte/cripta-combate-pixel@3x.png) | ![Menú](docs/arte/cripta-menu-pixel@3x.png) | ![Guardián](docs/arte/cripta-jefe-pixel@3x.png) |
+
+Pixel art auténtico dibujado a 480×270 y exportado ×3 NEAREST (1440×810), sin filtros sobre capturas: paleta fija de 71 colores, luz emisiva con tramado Bayer, losas de 32×32, sprites más grandes y detallados y UI en Silkscreen.
+
+- [Lámina de dirección de arte](docs/arte/cripta-direccion.png)
+- Comparativas antes / después: [combate](docs/arte/comparativa-combate.png) · [menú](docs/arte/comparativa-menu.png) · [jefe](docs/arte/comparativa-jefe.png)
+
 ## Decisiones técnicas
 
 ### Rust + macroquad, no web
