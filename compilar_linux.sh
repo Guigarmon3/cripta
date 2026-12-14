@@ -11,56 +11,60 @@ fail() { printf '\n\033[1;31mERROR: %s\033[0m\n' "$*" >&2; exit 1; }
 [ -f Cargo.toml ] || fail "No encuentro Cargo.toml. Pon este script dentro de la carpeta del juego."
 
 # ---------- 1. Rust ----------
+export PATH="$HOME/.cargo/bin:$PATH"
 [ -f "$HOME/.cargo/env" ] && . "$HOME/.cargo/env"
+
+# Cargo.lock usa formato 4: hace falta Cargo 1.78 o posterior.
+need_rust=0
 if ! command -v cargo >/dev/null 2>&1; then
-  say "Instalando Rust (rustup) en tu carpeta de usuario"
-  if command -v curl >/dev/null 2>&1; then
-    curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y
-  elif command -v wget >/dev/null 2>&1; then
-    wget -qO- https://sh.rustup.rs | sh -s -- -y
-  else
-    fail "Necesito curl o wget para descargar Rust."
+  need_rust=1
+else
+  CV="$(cargo --version 2>/dev/null | awk '{print $2}')"
+  if [ -z "$CV" ] || [ "$(printf '1.78\n%s\n' "$CV" | sort -V | head -n1)" != "1.78" ]; then
+    need_rust=1
   fi
-  . "$HOME/.cargo/env"
+fi
+
+if [ "$need_rust" = 1 ]; then
+  if command -v rustup >/dev/null 2>&1; then
+    say "Actualizando Rust a la ultima version estable"
+    rustup update stable
+    rustup default stable >/dev/null 2>&1 || true
+  else
+    say "Instalando Rust (rustup) en tu carpeta de usuario"
+    if command -v curl >/dev/null 2>&1; then
+      curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y
+    elif command -v wget >/dev/null 2>&1; then
+      wget -qO- https://sh.rustup.rs | sh -s -- -y
+    else
+      fail "Necesito curl o wget para descargar Rust."
+    fi
+  fi
+  [ -f "$HOME/.cargo/env" ] && . "$HOME/.cargo/env"
 fi
 
 # ---------- 2. Compilador de C (enlazador) ----------
-if ! command -v cc >/dev/null 2>&1 && ! command -v gcc >/dev/null 2>&1; then
+CC_BIN="$(command -v cc || command -v gcc || true)"
+if [ -z "$CC_BIN" ]; then
   fail "Falta un compilador de C (gcc). Sin sudo no puedo instalarlo.
 Pidele al administrador: sudo apt install build-essential
 o usa micromamba:  micromamba create -n build gcc_linux-64 pkg-config"
 fi
 
-# ---------- 3. pkg-config + ALSA (sin root) ----------
-SYSROOT="$HOME/.local/sysroot"
-DEBS="$(mktemp -d)"
-trap 'rm -rf "$DEBS"' EXIT
-ARCH_DIR="$(gcc -dumpmachine 2>/dev/null || echo x86_64-linux-gnu)"
+# ---------- 3. ALSA (sin root) ----------
+# macroquad enlaza -lasound. El paquete libasound2 solo trae libasound.so.2;
+# si falta el enlace libasound.so (paquete -dev), lo creamos en $HOME y lo
+# anadimos a la busqueda del enlazador. No hacen falta cabeceras ni pkg-config.
+ARCH_DIR="$("$CC_BIN" -dumpmachine 2>/dev/null || echo x86_64-linux-gnu)"
+SYSLIB="$(ls /usr/lib/"$ARCH_DIR"/libasound.so.2 /lib/"$ARCH_DIR"/libasound.so.2 /usr/lib64/libasound.so.2 /usr/lib/libasound.so.2 2>/dev/null | head -n1)"
+[ -n "$SYSLIB" ] || fail "No encuentro libasound.so.2 en el sistema (paquete libasound2). Pidele al administrador: sudo apt install libasound2"
 
-if ! command -v pkg-config >/dev/null 2>&1 && ! command -v pkgconf >/dev/null 2>&1; then
-  say "pkg-config no esta instalado; descargandolo a $SYSROOT (sin root)"
-  ( cd "$DEBS" && apt-get download pkgconf-bin libpkgconf3 ) \
-    || fail "No pude descargar pkgconf. Instala pkg-config o usa micromamba."
-  for d in "$DEBS"/*.deb; do dpkg -x "$d" "$SYSROOT"; done
-  export PKG_CONFIG="$SYSROOT/usr/bin/pkgconf"
-  export LD_LIBRARY_PATH="$SYSROOT/usr/lib/$ARCH_DIR:${LD_LIBRARY_PATH:-}"
-fi
-
-PKGCFG="${PKG_CONFIG:-pkg-config}"
-command -v "$PKGCFG" >/dev/null 2>&1 || PKGCFG=pkgconf
-
-if ! "$PKGCFG" --exists alsa 2>/dev/null; then
-  say "Faltan las cabeceras de ALSA; descargandolas a $SYSROOT (sin root)"
-  ( cd "$DEBS" && apt-get download libasound2-dev ) \
-    || fail "No pude descargar libasound2-dev. Pidele al administrador: sudo apt install libasound2-dev"
-  dpkg -x "$DEBS"/libasound2-dev_*.deb "$SYSROOT"
-  LIBDIR="$SYSROOT/usr/lib/$ARCH_DIR"
-  # el enlace .so del paquete -dev apunta a un fichero que no existe aqui; lo redirigimos a la lib del sistema
-  SYSLIB="$(ls /usr/lib/"$ARCH_DIR"/libasound.so.2 /lib/"$ARCH_DIR"/libasound.so.2 2>/dev/null | head -n1)"
-  [ -n "$SYSLIB" ] || fail "No encuentro libasound.so.2 en el sistema (paquete libasound2)."
-  ln -sf "$SYSLIB" "$LIBDIR/libasound.so"
-  export PKG_CONFIG_PATH="$LIBDIR/pkgconfig:${PKG_CONFIG_PATH:-}"
-  export PKG_CONFIG_SYSROOT_DIR="$SYSROOT"
+if [ "$("$CC_BIN" -print-file-name=libasound.so 2>/dev/null)" = "libasound.so" ]; then
+  say "Falta libasound2-dev; preparando el enlace en \$HOME/.local/sysroot (sin root)"
+  LINKLIB="$HOME/.local/sysroot/lib"
+  mkdir -p "$LINKLIB"
+  ln -sf "$SYSLIB" "$LINKLIB/libasound.so"
+  export LIBRARY_PATH="$LINKLIB:${LIBRARY_PATH:-}"
 fi
 
 # ---------- 4. Compilar ----------
