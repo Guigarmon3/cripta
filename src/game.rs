@@ -7812,7 +7812,7 @@ impl Game {
 
         for sk in &self.skeletons {
             let bob = (self.time * 8.0 + sk.bob).sin() * 1.2;
-            sprites::draw_shadow(sk.pos, 12.0, 14.0);
+            sprites::draw_shadow(sk.pos, 16.0, 18.0);
             figures::draw_ally(1, sk.pos, Color::new(0.82, 0.80, 0.72, 1.0), bob, 0.0);
         }
 

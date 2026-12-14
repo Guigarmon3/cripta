@@ -92,6 +92,22 @@ Las siete clases a escala 1:1, tal y como las dibuja `pixel.rs`:
 
 ![Las siete clases](heroes-siete-clases.png)
 
+### Nigromante y esqueletos: más detalle
+
+El nigromante pasa de un bloque verde con calavera a una túnica con pliegues,
+emblema de calavera en el pecho, cadenas de hueso, cinturón con dos viales y
+capa deshilachada. La calavera gana sienes, fisura y cuencas con brasa, y el
+báculo se remata con una calavera pequeña, llama espectral y asta vendada.
+
+Los esqueletos invocados abandonan las formas suaves: se dibujan en un lienzo
+de 22×30 con cráneo y cuencas rojas, columna con vértebras, costillas, pelvis,
+brazos, piernas, espada con guarda dorada y escudo redondo. Al compartir la
+rejilla y el contorno de los héroes, dejan de verse borrosos.
+
+![Nigromante y esqueleto](detalle-nigromante.png)
+
+![Esqueletos aliados en tres poses](detalle-esqueletos.png)
+
 ## Dirección aplicada
 
 - **Resolución:** 480×270 internos, ×3 NEAREST (1440×810). La UI se dibuja

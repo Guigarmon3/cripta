@@ -1,8 +1,8 @@
 //! Figuras procedurales de CRIPTA.
 //!
-//! Nada de sprites de píxeles: héroes, enemigos y guardianes se dibujan con
-//! formas suaves, extremidades articuladas y armas visibles. La animación de
-//! caminata mueve las piernas de verdad y los ataques tienen un gesto claro.
+//! Héroes, enemigos y guardianes viven en `pixel.rs`. Aquí se dibujan props,
+//! decoración, altares y los aliados invocados; el esqueleto también usa la
+//! rejilla de píxeles para no desentonar con el resto de personajes.
 
 use crate::game::{EnemyKind, PropKind};
 use crate::types::{with_alpha, Class};
@@ -2409,33 +2409,8 @@ pub fn draw_ally(kind: usize, pos: Vec2, tint: Color, bob: f32, swing: f32) {
     let dark = darken(tint, 0.55);
     match kind {
         1 => {
-            // Esqueleto con espada.
-            draw_circle(p.x, p.y - 9.0, 4.0, C_WHITE);
-            draw_circle(p.x - 1.3, p.y - 9.6, 0.8, C_RED);
-            draw_circle(p.x + 1.3, p.y - 9.6, 0.8, C_RED);
-            draw_rectangle(p.x - 2.6, p.y - 5.0, 5.2, 7.0, body);
-            for k in 0..3 {
-                draw_line(
-                    p.x - 2.6,
-                    p.y - 4.0 + k as f32 * 2.0,
-                    p.x + 2.6,
-                    p.y - 4.0 + k as f32 * 2.0,
-                    0.6,
-                    dark,
-                );
-            }
-            draw_line(p.x - 2.0, p.y + 2.0, p.x - 3.2, p.y + 6.0, 1.1, body);
-            draw_line(p.x + 2.0, p.y + 2.0, p.x + 3.2, p.y + 6.0, 1.1, body);
-            let hand = vec2(p.x + 4.0, p.y - 3.0);
-            draw_line(p.x + 2.6, p.y - 3.5, hand.x, hand.y, 1.2, body);
-            draw_line(
-                hand.x,
-                hand.y,
-                hand.x + 4.0 + swing * 2.0,
-                hand.y - 7.0,
-                1.0,
-                C_WHITE,
-            );
+            // Esqueleto con espada y escudo, en pixel art de 22x30.
+            crate::pixel::draw_skeleton_ally(pos, body, bob, swing);
         }
         2 => {
             // Ojo flotante con tentáculos.

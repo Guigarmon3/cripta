@@ -388,6 +388,31 @@ fn draw_cape(c: &mut Canvas, p: &Palette, a: &Anim, class: Class) {
         Class::Knight | Class::Cleric => p.cloth,
         _ => p.cloth_dark,
     };
+    if class == Class::Necro {
+        // Capa de nigromante: pliegues, ribete de hueso y bajo deshilachado.
+        for x in 11..=29 {
+            let wave = ((x as f32 * 0.7 + a.time * 2.0).sin() * 1.4).round() as i32;
+            let hem = 34 + a.bob + wave.clamp(-2, 2);
+            c.rect(x, top, 1, (hem - top).max(1), base);
+        }
+        c.rect(11, top + 2, 1, 10, p.cloth_light);
+        c.rect(12, top + 10, 1, 7, darken(base, 0.82));
+        c.rect(29, top + 3, 1, 9, darken(base, 0.62));
+        c.rect(28, top + 11, 1, 6, darken(base, 0.74));
+        for x in [14, 18, 22, 26] {
+            c.rect(x, top + 3, 1, 10, darken(base, 0.78));
+        }
+        // Jirones: dientes de tela en el borde inferior.
+        for x in (12..=28).step_by(2) {
+            let wave = ((x as f32 * 0.7 + a.time * 2.0).sin() * 1.4).round() as i32;
+            let hem = 34 + a.bob + wave.clamp(-2, 2);
+            c.set(x, hem, TRANSPARENT);
+            c.set(x, hem - 1, TRANSPARENT);
+        }
+        c.set(11, top + 12, p.bone_dark);
+        c.set(12, top + 14, p.bone_dark);
+        return;
+    }
     // La capa sobresale a ambos lados del torso para que se lea la silueta.
     for x in 11..=29 {
         let wave = ((x as f32 * 0.7 + a.time * 2.0).sin() * 1.4).round() as i32;
@@ -427,6 +452,15 @@ fn draw_legs(c: &mut Canvas, p: &Palette, a: &Anim, class: Class) {
         c.rect(xl, hip + 4, 3, 1, p.metal_dark);
         c.rect(xr, hip + 4, 3, 1, p.metal_dark);
     }
+    if class == Class::Necro {
+        // Vendas en las cañas y puntera de hueso en las botas.
+        c.rect(xl, hip + 2, 3, 1, p.cloth);
+        c.rect(xr, hip + 3, 3, 1, p.cloth);
+        c.rect(xl - 2, foot_l - 2, 2, 1, p.bone_dark);
+        c.rect(xr + 3, foot_r - 2, 2, 1, p.bone_dark);
+        c.set(xl - 2, foot_l - 2, p.bone);
+        c.set(xr + 4, foot_r - 2, p.bone);
+    }
 }
 
 fn draw_torso(c: &mut Canvas, p: &Palette, a: &Anim, class: Class) {
@@ -436,6 +470,47 @@ fn draw_torso(c: &mut Canvas, p: &Palette, a: &Anim, class: Class) {
     c.rect(14, y + 8, 12, 2, p.cloth);
     c.rect(15, y + 1, 1, 7, p.cloth_light);
     c.rect(24, y + 1, 1, 7, p.cloth_dark);
+
+    if class == Class::Necro {
+        // Túnica propia: pliegues, emblema de calavera, collares, cinturón con
+        // viales y faldón con jirones. Nada del panel claro genérico.
+        c.rect(16, y + 1, 1, 7, p.cloth_dark);
+        c.rect(18, y + 2, 1, 6, p.cloth_dark);
+        c.rect(21, y + 2, 1, 6, p.cloth_dark);
+        c.rect(23, y + 1, 1, 7, p.cloth_dark);
+        c.rect(17, y + 1, 6, 1, p.cloth_light);
+        c.rect(19, y + 2, 1, 6, p.cloth_light);
+        // Emblema de calavera en el pecho.
+        c.rect(18, y + 3, 4, 4, p.bone);
+        c.rect(18, y + 3, 4, 1, lighten(p.bone, 0.28));
+        c.set(18, y + 4, OUTLINE);
+        c.set(21, y + 4, OUTLINE);
+        c.set(20, y + 5, OUTLINE);
+        c.rect(19, y + 6, 2, 1, p.bone_dark);
+        c.set(19, y + 6, OUTLINE);
+        // Cuentas y cadenas de hueso.
+        c.set(16, y + 3, p.bone);
+        c.set(16, y + 4, p.bone_dark);
+        c.set(23, y + 3, p.bone);
+        c.set(23, y + 4, p.bone_dark);
+        c.set(20, y + 1, p.bone_dark);
+        // Cinturón con dos viales verdes.
+        c.rect(14, y + 8, 12, 2, p.leather_dark);
+        c.rect(14, y + 8, 12, 1, p.leather);
+        c.rect(19, y + 8, 2, 2, p.bone);
+        c.set(19, y + 8, OUTLINE);
+        c.rect(15, y + 7, 1, 3, p.glow);
+        c.set(15, y + 7, lighten(p.glow, 0.45));
+        c.rect(24, y + 7, 1, 3, p.glow);
+        c.set(24, y + 7, lighten(p.glow, 0.45));
+        // Faldón con jirones sobre las piernas.
+        c.rect(14, y + 10, 3, 1, p.cloth_dark);
+        c.rect(18, y + 10, 2, 2, p.cloth_dark);
+        c.rect(23, y + 10, 3, 1, p.cloth_dark);
+        c.set(16, y + 11, p.cloth_dark);
+        c.set(21, y + 11, p.cloth_dark);
+        return;
+    }
 
     if matches!(class, Class::Knight) {
         c.rect(17, y + 2, 5, 4, p.metal);
@@ -614,33 +689,57 @@ fn draw_head(c: &mut Canvas, p: &Palette, a: &Anim, class: Class, hat: u8) {
             c.set(25, y + 9, p.cloth);
         }
         Class::Necro => {
-            // Capucha oscura alrededor de la calavera.
-            c.rect(16, y - 1, 8, 1, p.cloth_dark);
-            c.rect(15, y, 10, 1, p.cloth_dark);
-            c.rect(14, y + 1, 2, 8, p.cloth_dark);
-            c.rect(24, y + 1, 2, 8, p.cloth_dark);
+            // Capucha alta con pico, pliegues y ribete claro.
+            c.rect(19, y - 4, 2, 1, p.cloth_dark);
+            c.set(20, y - 4, p.cloth);
+            c.set(19, y - 4, p.cloth_light);
+            c.rect(17, y - 3, 6, 1, p.cloth_dark);
+            c.rect(15, y - 2, 10, 1, p.cloth_dark);
+            c.rect(14, y - 1, 12, 1, p.cloth_dark);
+            c.rect(14, y, 2, 9, p.cloth_dark);
+            c.rect(24, y, 2, 9, p.cloth_dark);
+            c.rect(14, y, 1, 9, p.cloth);
+            c.set(24, y + 8, p.cloth);
+            c.set(25, y + 9, p.cloth_dark);
             c.rect(15, y + 8, 3, 1, p.cloth_dark);
             c.rect(22, y + 8, 3, 1, p.cloth_dark);
-            // Cráneo más estrecho que la cara: frente, pómulos y mandíbula
-            // se separan con sombra para que no parezca un rostro vivo.
-            c.rect(16, y + 1, 8, 7, p.bone);
-            c.rect(17, y + 1, 5, 1, lighten(p.bone, 0.30));
-            c.rect(16, y + 1, 1, 6, lighten(p.bone, 0.18));
-            c.rect(23, y + 1, 1, 7, p.bone_dark);
-            // Cuencas anchas con brasa dentro y fosas nasales.
+            // Interior negro: la calavera flota dentro de la capucha.
+            c.rect(15, y + 1, 10, 8, OUTLINE);
+            // Cráneo: frente ancha, sienes hundidas y fisura.
+            c.rect(17, y, 6, 1, p.bone);
+            c.rect(16, y + 1, 8, 5, p.bone);
+            c.rect(17, y + 1, 4, 1, lighten(p.bone, 0.34));
+            c.rect(16, y + 1, 1, 4, lighten(p.bone, 0.18));
+            c.rect(23, y + 1, 1, 6, p.bone_dark);
+            c.set(16, y + 3, p.bone_dark);
+            c.set(23, y + 3, p.bone_dark);
+            c.set(22, y + 1, p.bone_dark);
+            c.set(21, y + 2, p.bone_dark);
+            // Cuencas profundas con brasa y punto de luz.
             c.rect(16, y + 3, 3, 2, OUTLINE);
             c.rect(21, y + 3, 3, 2, OUTLINE);
-            c.set(18, y + 3, p.glow);
+            c.set(17, y + 3, p.glow);
             c.set(21, y + 3, p.glow);
+            c.set(17, y + 4, lighten(p.glow, 0.35));
+            c.set(21, y + 4, lighten(p.glow, 0.35));
+            // Fosa nasal y pómulos.
             c.set(20, y + 5, OUTLINE);
-            c.rect(19, y + 6, 2, 1, OUTLINE);
-            // Mandíbula con piezas: una línea oscura por diente.
+            c.set(19, y + 6, p.bone_dark);
+            c.set(21, y + 6, p.bone_dark);
+            // Mandíbula con dientes separados.
             c.rect(17, y + 7, 6, 1, p.bone_dark);
+            c.rect(18, y + 7, 4, 1, p.bone);
             for x in [18, 20, 22] {
                 c.set(x, y + 7, OUTLINE);
             }
-            c.rect(16, y + 8, 1, 1, p.bone_dark);
-            c.rect(23, y + 8, 1, 1, p.bone_dark);
+            c.set(16, y + 8, p.bone_dark);
+            c.set(23, y + 8, p.bone_dark);
+            c.set(17, y + 8, p.bone);
+            c.set(22, y + 8, p.bone);
+            // Colgante de hueso al cuello.
+            c.set(20, y + 9, p.bone_dark);
+            c.set(19, y + 9, p.bone);
+            c.set(21, y + 9, p.bone);
         }
         Class::Cleric => {
             // Capucha crema con sombra lateral y aureola dorada.
@@ -863,11 +962,28 @@ fn staff(c: &mut Canvas, p: &Palette, hx: i32, hy: i32, arc: f32, class: Class) 
     c.set(top_x - 1, top_y + 3, lighten(shaft, 0.35));
     match class {
         Class::Necro => {
-            c.rect(top_x - 2, top_y - 3, 5, 4, p.bone);
-            c.rect(top_x - 1, top_y - 2, 3, 2, p.bone_dark);
-            c.set(top_x - 1, top_y - 2, p.glow);
-            c.set(top_x + 1, top_y - 2, p.glow);
-            c.rect(top_x - 1, top_y, 3, 1, OUTLINE);
+            // Báculo de hueso: calavera pequeña con mandíbula, llama
+            // espectral pegada y un asta con vendas.
+            let sx = top_x;
+            let sy = top_y - 1;
+            c.rect(sx - 2, sy, 5, 4, p.bone);
+            c.rect(sx - 2, sy, 5, 1, lighten(p.bone, 0.30));
+            c.rect(sx - 2, sy + 1, 1, 2, lighten(p.bone, 0.16));
+            c.rect(sx + 2, sy + 1, 1, 3, p.bone_dark);
+            c.set(sx - 2, sy + 1, p.glow);
+            c.set(sx + 2, sy + 1, p.glow);
+            c.set(sx, sy + 2, OUTLINE);
+            c.rect(sx - 1, sy + 3, 3, 1, OUTLINE);
+            c.set(sx - 1, sy + 3, p.bone);
+            c.set(sx + 1, sy + 3, p.bone);
+            c.set(sx, sy - 1, p.glow);
+            c.set(sx - 1, sy - 2, p.glow);
+            c.set(sx, sy - 2, lighten(p.glow, 0.40));
+            c.set(hx + 1, hy - 5, p.leather_dark);
+            c.set(hx + 1, hy - 6, p.leather);
+            c.set(hx + 1, hy - 10, p.leather_dark);
+            c.set(hx + 2, hy - 13, p.bone_dark);
+            c.set(hx + 1, hy - 13, p.glow);
         }
         Class::Cleric => {
             c.rect(top_x - 1, top_y - 4, 3, 5, p.gold);
@@ -1020,6 +1136,107 @@ fn hero_canvas(
 
     c.outline(OUTLINE);
     c
+}
+
+const SKELETON_W: i32 = 22;
+const SKELETON_H: i32 = 30;
+const SKELETON_FEET: i32 = 28;
+
+/// Esqueleto aliado invocado por el nigromante. Se dibuja en su propio lienzo
+/// de píxeles (22x30) para compartir el trazo y el contorno de los héroes:
+/// cráneo con cuencas, columna, costillas, pelvis, brazos, piernas, espada y
+/// escudo. El golpe adelanta un poco la hoja.
+fn skeleton_canvas(tint: Color, swing: f32) -> Canvas {
+    let bone = tint;
+    let hi = lighten(tint, 0.30);
+    let dark = darken(tint, 0.52);
+    let steel = Color::new(0.78, 0.85, 0.94, 1.0);
+    let steel_dark = Color::new(0.46, 0.52, 0.64, 1.0);
+    let gold = Color::new(0.96, 0.78, 0.34, 1.0);
+    let leather = Color::new(0.38, 0.25, 0.17, 1.0);
+    let mut c = Canvas::new(SKELETON_W, SKELETON_H);
+
+    // Cráneo: frente, sienes, cuencas rojas y mandíbula con dientes.
+    c.rect(8, 2, 6, 1, hi);
+    c.rect(7, 3, 8, 5, bone);
+    c.rect(7, 3, 1, 5, hi);
+    c.rect(14, 3, 1, 6, dark);
+    c.rect(8, 4, 2, 2, OUTLINE);
+    c.rect(12, 4, 2, 2, OUTLINE);
+    c.set(8, 4, RED);
+    c.set(12, 4, RED);
+    c.set(13, 2, dark);
+    c.set(10, 6, OUTLINE);
+    c.rect(8, 8, 6, 1, dark);
+    c.set(9, 7, OUTLINE);
+    c.set(11, 7, OUTLINE);
+    c.set(13, 7, OUTLINE);
+    c.set(8, 8, bone);
+    c.set(13, 8, bone);
+
+    // Cuello y columna con vértebras alternas.
+    c.rect(10, 9, 2, 1, dark);
+    for y in 10..18 {
+        c.set(10, y, if y % 2 == 0 { dark } else { bone });
+        c.set(11, y, if y % 2 == 0 { bone } else { dark });
+    }
+
+    // Costillas, esternón y pelvis.
+    for k in 0..3 {
+        let ry = 11 + k * 2;
+        c.rect(7, ry, 3, 1, bone);
+        c.rect(12, ry, 3, 1, bone);
+        c.set(6, ry, dark);
+        c.set(15, ry, dark);
+    }
+    c.rect(10, 11, 1, 6, hi);
+    c.set(10, 13, dark);
+    c.set(10, 15, dark);
+    c.rect(8, 18, 6, 2, bone);
+    c.rect(8, 19, 6, 1, dark);
+    c.set(7, 18, dark);
+    c.set(14, 18, dark);
+
+    // Brazo izquierdo con escudo redondo.
+    c.rect(6, 11, 2, 1, bone);
+    c.line(6, 12, 4, 16, bone);
+    c.line(4, 16, 5, 20, dark);
+    c.rect(4, 21, 2, 1, bone);
+    c.rect(2, 17, 4, 5, leather);
+    c.rect(2, 17, 4, 1, steel_dark);
+    c.rect(2, 21, 4, 1, steel_dark);
+    c.set(3, 18, steel);
+    c.set(4, 19, gold);
+
+    // Brazo derecho con espada.
+    c.rect(14, 11, 2, 1, bone);
+    c.line(15, 12, 18, 16, bone);
+    c.line(18, 16, 19, 19, dark);
+    c.rect(19, 19, 1, 2, bone);
+    let tip = 11 - (swing * 2.0).round() as i32;
+    c.line(19, 20, 20, tip, steel_dark);
+    c.line(18, 20, 19, tip, steel);
+    c.set(19, tip, hi);
+    c.rect(17, 20, 4, 1, gold);
+    c.set(17, 21, leather);
+
+    // Piernas y pies.
+    c.line(8, 20, 7, 24, bone);
+    c.line(7, 24, 8, 27, dark);
+    c.rect(6, 27, 3, 1, bone);
+    c.set(6, 27, hi);
+    c.line(13, 20, 15, 24, bone);
+    c.line(15, 24, 14, 27, dark);
+    c.rect(13, 27, 3, 1, bone);
+    c.set(15, 27, hi);
+
+    c.outline(OUTLINE);
+    c
+}
+
+pub fn draw_skeleton_ally(pos: Vec2, tint: Color, bob: f32, swing: f32) {
+    let c = skeleton_canvas(tint, swing);
+    c.draw_scaled_at(pos + vec2(0.0, bob), false, 0.0, 1.0, 1.0, SKELETON_FEET);
 }
 
 pub fn draw_hero(
