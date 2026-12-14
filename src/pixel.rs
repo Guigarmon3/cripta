@@ -359,9 +359,9 @@ fn palette(class: Class, tint: Color) -> Palette {
         cloth,
         cloth_dark,
         cloth_light,
-        metal: Color::new(0.72, 0.77, 0.86, 1.0),
-        metal_dark: Color::new(0.36, 0.41, 0.52, 1.0),
-        metal_light: Color::new(0.94, 0.97, 1.0, 1.0),
+        metal: Color::new(0.55, 0.62, 0.75, 1.0),
+        metal_dark: Color::new(0.28, 0.33, 0.44, 1.0),
+        metal_light: Color::new(0.80, 0.87, 0.96, 1.0),
         gold: Color::new(0.96, 0.78, 0.34, 1.0),
         leather: Color::new(0.38, 0.25, 0.17, 1.0),
         leather_dark: Color::new(0.20, 0.13, 0.09, 1.0),
@@ -385,9 +385,7 @@ struct Anim {
 fn draw_cape(c: &mut Canvas, p: &Palette, a: &Anim, class: Class) {
     let top = 19 + a.bob;
     let base = match class {
-        Class::Knight => p.cloth,
-        Class::Cleric => p.cloth_light,
-        Class::Archer => p.cloth_dark,
+        Class::Knight | Class::Cleric => p.cloth,
         _ => p.cloth_dark,
     };
     // La capa sobresale a ambos lados del torso para que se lea la silueta.
@@ -423,7 +421,7 @@ fn draw_legs(c: &mut Canvas, p: &Palette, a: &Anim, class: Class) {
     c.rect(xr, foot_r - 1, 5, 1, p.leather_dark);
     c.set(xr + 4, foot_r - 2, lighten(p.leather, 0.18));
 
-    if matches!(class, Class::Knight | Class::Cleric) {
+    if matches!(class, Class::Knight) {
         c.rect(xl, hip + 3, 3, 1, p.metal);
         c.rect(xr, hip + 3, 3, 1, p.metal);
         c.rect(xl, hip + 4, 3, 1, p.metal_dark);
@@ -439,18 +437,31 @@ fn draw_torso(c: &mut Canvas, p: &Palette, a: &Anim, class: Class) {
     c.rect(15, y + 1, 1, 7, p.cloth_light);
     c.rect(24, y + 1, 1, 7, p.cloth_dark);
 
-    if matches!(class, Class::Knight | Class::Cleric) {
-        c.rect(17, y + 2, 6, 5, p.metal);
-        c.rect(17, y + 2, 6, 1, p.metal_light);
-        c.rect(17, y + 6, 6, 1, p.metal_dark);
-        c.rect(20, y + 2, 1, 5, p.gold);
+    if matches!(class, Class::Knight) {
+        c.rect(17, y + 2, 5, 4, p.metal);
+        c.rect(17, y + 2, 5, 1, p.metal_light);
+        c.rect(17, y + 5, 5, 1, p.metal_dark);
+        c.rect(19, y + 2, 1, 4, p.gold);
+        c.set(18, y + 2, p.metal_light);
     } else {
-        c.rect(17, y + 2, 6, 5, p.cloth_light);
-        c.rect(17, y + 2, 1, 5, p.cloth);
+        // El clérigo viste crema medio, no blanco: el brillo queda en los
+        // bordes y la estola dorada da el contraste.
+        let panel = if matches!(class, Class::Cleric) {
+            p.cloth
+        } else {
+            p.cloth_light
+        };
+        c.rect(17, y + 2, 6, 5, panel);
+        c.rect(17, y + 2, 1, 5, p.cloth_light);
         c.rect(22, y + 2, 1, 5, p.cloth_dark);
         if matches!(class, Class::Archer | Class::Assassin) {
             c.line(17, y + 2, 22, y + 6, p.leather_dark);
             c.line(18, y + 2, 23, y + 6, p.leather);
+        }
+        if matches!(class, Class::Cleric) {
+            // Estola dorada sobre la tunica crema.
+            c.rect(19, y + 2, 1, 5, p.gold);
+            c.set(19, y + 2, p.glow);
         }
     }
 
@@ -460,11 +471,18 @@ fn draw_torso(c: &mut Canvas, p: &Palette, a: &Anim, class: Class) {
     c.set(20, y + 4, p.accent);
     c.set(19, y + 4, p.accent);
 
-    if matches!(class, Class::Knight | Class::Cleric) {
+    if matches!(class, Class::Knight) {
         c.rect(13, y + 1, 3, 2, p.metal);
         c.rect(24, y + 1, 3, 2, p.metal);
         c.rect(13, y + 1, 3, 1, p.metal_light);
         c.rect(24, y + 1, 3, 1, p.metal_light);
+    } else if matches!(class, Class::Cleric) {
+        c.rect(13, y + 1, 3, 2, p.cloth);
+        c.rect(25, y + 1, 3, 2, p.cloth);
+        c.rect(13, y + 1, 3, 1, p.cloth_light);
+        c.rect(25, y + 1, 3, 1, p.cloth_light);
+        c.set(14, y + 2, p.gold);
+        c.set(25, y + 2, p.gold);
     } else {
         c.rect(13, y + 1, 2, 2, p.cloth_dark);
         c.rect(25, y + 1, 2, 2, p.cloth_dark);
@@ -486,224 +504,305 @@ fn draw_arms(c: &mut Canvas, p: &Palette, a: &Anim) {
 }
 
 fn draw_eyes(c: &mut Canvas, p: &Palette, y: i32, look: i32) {
-    c.set(18 + look, y, OUTLINE);
-    c.set(22 + look, y, OUTLINE);
-    c.set(18 + look, y - 1, lighten(p.skin, 0.35));
-    c.set(22 + look, y - 1, lighten(p.skin, 0.35));
-    c.set(20, y + 2, p.skin_dark);
-    c.set(20, y + 3, OUTLINE);
+    let white = Color::new(0.98, 0.96, 0.90, 1.0);
+    let brow = darken(p.skin, 0.54);
+    for x in [16, 21] {
+        // Ceja, esclerótica de 2x2 y pupila que mira hacia el frente.
+        c.rect(x, y - 1, 2, 1, brow);
+        c.rect(x, y, 2, 2, white);
+        let px = x + if look > 0 { 1 } else { 0 };
+        c.set(px, y + 1, OUTLINE);
+    }
+    c.set(20, y + 3, p.skin_dark);
+    c.rect(19, y + 5, 2, 1, darken(p.skin, 0.62));
 }
 
 fn draw_head(c: &mut Canvas, p: &Palette, a: &Anim, class: Class, hat: u8) {
-    let y = 12 + a.bob;
-    c.rect(19, y + 7, 2, 2, p.skin_dark);
-    c.rect(16, y, 8, 8, p.skin);
-    c.rect(16, y + 6, 8, 2, p.skin_dark);
-    c.rect(17, y + 2, 6, 5, p.skin);
+    let y = 11 + a.bob;
+    let shade = if class == Class::Necro {
+        p.bone_dark
+    } else {
+        p.skin_dark
+    };
+    let skin = if class == Class::Necro { p.bone } else { p.skin };
+
+    // Cuello corto y cráneo redondeado de 10x9: la cara gana sitio para los
+    // ojos sin caer en proporciones de muñeco.
+    c.rect(19, y + 9, 2, 1, shade);
+    c.rect(18, y, 4, 1, skin);
+    c.rect(16, y + 1, 8, 1, skin);
+    c.rect(15, y + 2, 10, 5, skin);
+    c.rect(16, y + 7, 8, 1, skin);
+    c.rect(18, y + 8, 4, 1, skin);
+    c.set(14, y + 4, skin);
+    c.set(25, y + 4, skin);
+    // Luz arriba a la izquierda y sombra en el borde derecho.
+    c.rect(16, y + 1, 4, 1, lighten(skin, 0.26));
+    c.rect(15, y + 2, 2, 2, lighten(skin, 0.14));
+    c.rect(23, y + 2, 2, 5, shade);
+
     let eye_y = y + 3;
     draw_eyes(c, p, eye_y, a.look);
 
     match class {
         Class::Knight => {
-            c.rect(15, y - 1, 10, 7, p.metal);
-            c.rect(15, y - 1, 10, 1, p.metal_light);
-            c.rect(15, y + 5, 10, 2, p.metal_dark);
-            c.rect(15, y + 3, 2, 3, p.metal);
-            c.rect(23, y + 3, 2, 3, p.metal);
-            c.rect(16, y + 1, 8, 3, p.metal_dark);
-            c.rect(17, y + 2, 6, 1, OUTLINE);
-            c.rect(20, y + 1, 1, 4, p.metal);
-            c.set(18 + a.look, y + 2, p.glow);
-            c.set(22 + a.look, y + 2, p.glow);
+            // Yelmo abierto: cúpula, ala, carrilleras y nasal. La cara y
+            // los ojos quedan a la vista, que es lo que da vida al sprite.
+            c.rect(18, y - 2, 4, 1, p.metal_dark);
+            c.rect(16, y - 1, 8, 1, p.metal);
+            c.rect(14, y - 1, 2, 1, p.metal_dark);
+            c.rect(15, y, 10, 1, p.metal);
+            c.rect(16, y, 4, 1, p.metal_light);
+            c.rect(14, y + 1, 12, 1, p.metal);
+            c.rect(14, y + 2, 2, 6, p.metal);
+            c.rect(24, y + 2, 2, 6, p.metal);
+            c.rect(14, y + 2, 1, 6, p.metal_light);
+            c.rect(24, y + 2, 1, 6, p.metal_light);
+            c.rect(19, y + 2, 1, 3, p.metal);
+            c.rect(20, y + 2, 1, 3, p.metal_dark);
+            c.rect(14, y + 7, 2, 1, p.metal_dark);
+            c.rect(24, y + 7, 2, 1, p.metal_dark);
             if hat == 0 {
-                c.rect(19, y - 3, 2, 2, p.gold);
-                c.rect(18, y - 4, 4, 1, p.gold);
-                c.rect(20, y - 5, 2, 1, RED);
-                c.rect(20, y - 4, 2, 1, RED);
+                // Cresta roja del yelmo.
+                c.rect(19, y - 4, 2, 2, RED);
+                c.set(19, y - 4, lighten(RED, 0.35));
+                c.set(20, y - 3, darken(RED, 0.75));
             }
         }
         Class::Archer => {
-            c.rect(15, y - 1, 10, 8, p.cloth_dark);
-            c.rect(16, y + 1, 8, 7, p.skin);
-            c.rect(16, y + 1, 8, 1, p.cloth_dark);
-            c.rect(17, y + 2, 6, 5, p.skin);
-            c.rect(24, y - 2, 2, 3, p.cloth);
+            // Capucha abierta: la cara queda al aire y la pluma da silueta.
+            c.rect(17, y - 2, 6, 1, p.cloth_dark);
+            c.rect(15, y - 1, 10, 1, p.cloth_dark);
+            c.rect(14, y, 2, 9, p.cloth_dark);
+            c.rect(24, y, 2, 9, p.cloth_dark);
+            c.rect(15, y, 10, 1, p.cloth_dark);
+            c.rect(14, y, 2, 1, p.cloth);
+            c.rect(24, y, 2, 1, p.cloth);
             if hat == 0 {
-                c.rect(25, y - 4, 1, 2, p.cloth_light);
-                c.rect(25, y - 4, 3, 1, p.gold);
+                c.rect(25, y - 3, 1, 2, p.cloth_light);
+                c.set(26, y - 4, p.gold);
             }
         }
         Class::Mage => {
-            c.rect(15, y - 1, 10, 8, p.cloth_dark);
-            c.rect(16, y + 1, 8, 7, p.skin);
-            c.rect(17, y + 2, 6, 5, p.skin);
-            c.rect(12, y - 3, 16, 2, p.cloth_dark);
-            c.rect(13, y - 3, 14, 1, p.cloth_light);
+            // Ala ancha y gorro alto con la punta doblada y estrella.
+            c.rect(13, y - 1, 14, 1, p.cloth_dark);
+            c.rect(15, y - 2, 10, 1, p.cloth_dark);
+            c.rect(16, y - 3, 8, 1, p.cloth);
+            c.rect(17, y - 4, 7, 1, p.cloth);
+            c.rect(18, y - 5, 5, 1, p.cloth);
+            c.rect(19, y - 6, 3, 1, p.cloth);
+            c.rect(20, y - 8, 3, 2, p.cloth);
+            c.set(22, y - 9, p.cloth_light);
+            c.set(19, y - 3, p.gold);
+            c.set(20, y - 3, p.gold);
             if hat == 0 {
-                c.rect(15, y - 5, 10, 2, p.cloth);
-                c.rect(17, y - 7, 6, 2, p.cloth);
-                c.rect(19, y - 9, 2, 2, p.cloth_light);
-                c.set(20, y - 4, p.gold);
-                c.set(19, y - 4, p.gold);
+                c.set(18, y - 5, p.gold);
             }
         }
         Class::Assassin => {
-            c.rect(15, y - 1, 10, 8, p.cloth_dark);
-            c.rect(16, y + 1, 8, 7, p.skin);
-            c.rect(17, y + 2, 6, 5, p.skin);
-            c.rect(16, y + 4, 8, 4, p.cloth_dark);
-            c.set(18 + a.look, y + 3, Color::new(0.96, 0.93, 0.84, 1.0));
-            c.set(22 + a.look, y + 3, Color::new(0.96, 0.93, 0.84, 1.0));
-            c.rect(24, y + 5, 2, 4, p.cloth_dark);
-            c.rect(25, y + 9, 1, 2, p.cloth);
+            // Capucha pegada y banda de tela sobre la boca.
+            c.rect(17, y - 2, 6, 1, p.cloth_dark);
+            c.rect(15, y - 1, 10, 1, p.cloth_dark);
+            c.rect(14, y, 2, 9, p.cloth_dark);
+            c.rect(24, y, 2, 9, p.cloth_dark);
+            c.rect(15, y, 10, 1, p.cloth_dark);
+            c.rect(14, y, 2, 1, p.cloth);
+            c.rect(24, y, 2, 1, p.cloth);
+            c.rect(15, y + 6, 10, 2, p.cloth_dark);
+            c.rect(15, y + 6, 10, 1, p.cloth);
+            c.rect(24, y + 7, 2, 3, p.cloth_dark);
+            c.set(25, y + 9, p.cloth);
         }
         Class::Necro => {
-            c.rect(15, y - 1, 10, 8, p.cloth_dark);
+            // Capucha oscura alrededor de la calavera.
+            c.rect(16, y - 1, 8, 1, p.cloth_dark);
+            c.rect(15, y, 10, 1, p.cloth_dark);
+            c.rect(14, y + 1, 2, 8, p.cloth_dark);
+            c.rect(24, y + 1, 2, 8, p.cloth_dark);
+            c.rect(15, y + 8, 3, 1, p.cloth_dark);
+            c.rect(22, y + 8, 3, 1, p.cloth_dark);
+            // Cráneo más estrecho que la cara: frente, pómulos y mandíbula
+            // se separan con sombra para que no parezca un rostro vivo.
             c.rect(16, y + 1, 8, 7, p.bone);
-            c.rect(17, y + 2, 6, 5, p.bone);
-            c.rect(18 + a.look, y + 2, 1, 2, OUTLINE);
-            c.rect(22 + a.look, y + 2, 1, 2, OUTLINE);
-            c.set(18 + a.look, y + 3, p.glow);
-            c.set(22 + a.look, y + 3, p.glow);
-            c.set(20, y + 4, p.bone_dark);
-            c.rect(18, y + 6, 4, 1, p.bone_dark);
+            c.rect(17, y + 1, 5, 1, lighten(p.bone, 0.30));
+            c.rect(16, y + 1, 1, 6, lighten(p.bone, 0.18));
+            c.rect(23, y + 1, 1, 7, p.bone_dark);
+            // Cuencas anchas con brasa dentro y fosas nasales.
+            c.rect(16, y + 3, 3, 2, OUTLINE);
+            c.rect(21, y + 3, 3, 2, OUTLINE);
+            c.set(18, y + 3, p.glow);
+            c.set(21, y + 3, p.glow);
+            c.set(20, y + 5, OUTLINE);
             c.rect(19, y + 6, 2, 1, OUTLINE);
+            // Mandíbula con piezas: una línea oscura por diente.
+            c.rect(17, y + 7, 6, 1, p.bone_dark);
+            for x in [18, 20, 22] {
+                c.set(x, y + 7, OUTLINE);
+            }
+            c.rect(16, y + 8, 1, 1, p.bone_dark);
+            c.rect(23, y + 8, 1, 1, p.bone_dark);
         }
         Class::Cleric => {
-            c.rect(15, y - 1, 10, 8, p.cloth_light);
-            c.rect(16, y + 1, 8, 7, p.skin);
-            c.rect(17, y + 2, 6, 5, p.skin);
+            // Capucha crema con sombra lateral y aureola dorada.
+            c.rect(17, y - 2, 6, 1, p.cloth);
+            c.rect(15, y - 1, 10, 1, p.cloth);
+            c.rect(14, y, 2, 9, p.cloth);
+            c.rect(24, y, 2, 9, p.cloth_dark);
+            c.rect(14, y, 1, 9, p.cloth_light);
+            c.rect(15, y, 10, 1, p.cloth_light);
             c.rect(16, y + 1, 8, 1, p.gold);
-            c.rect(19, y, 2, 1, p.gold);
-            if hat == 0 {
-                c.rect(16, y - 4, 8, 1, p.gold);
-                c.rect(16, y - 3, 1, 1, p.gold);
-                c.rect(23, y - 3, 1, 1, p.gold);
-            }
+            c.rect(15, y + 8, 10, 1, p.cloth_dark);
+            // Aureola separada de la capucha: un aro, no un ala de sombrero.
+            c.rect(16, y - 5, 8, 1, p.gold);
+            c.set(15, y - 4, p.gold);
+            c.set(24, y - 4, p.gold);
+            c.set(19, y - 5, p.glow);
+            c.set(20, y - 5, lighten(p.gold, 0.40));
         }
         Class::Merchant => {
-            c.rect(16, y, 8, 8, p.skin);
-            c.rect(17, y + 2, 6, 5, p.skin);
-            c.rect(11, y - 2, 18, 2, p.leather);
-            c.rect(12, y - 2, 16, 1, p.cloth_light);
-            if hat == 0 {
-                c.rect(15, y - 5, 10, 3, p.leather);
-                c.rect(16, y - 6, 8, 1, p.leather_dark);
-                c.rect(15, y - 2, 10, 1, p.gold);
-            }
-            c.rect(17, y + 5, 6, 1, p.leather_dark);
-            c.rect(16, y + 6, 2, 1, p.leather_dark);
-            c.rect(22, y + 6, 2, 1, p.leather_dark);
+            // Sombrero ancho y barba poblada.
+            c.rect(13, y - 1, 14, 2, p.leather);
+            c.rect(13, y - 1, 14, 1, p.cloth_light);
+            c.rect(16, y - 4, 8, 3, p.leather);
+            c.rect(17, y - 5, 6, 1, p.leather_dark);
+            c.rect(13, y + 1, 14, 1, p.gold);
+            c.rect(16, y + 8, 8, 2, p.leather);
+            c.rect(17, y + 10, 6, 1, p.leather_dark);
+            c.rect(18, y + 8, 4, 1, p.leather_dark);
+            c.set(17, y + 9, p.leather_dark);
+            c.set(22, y + 9, p.leather_dark);
         }
     }
 }
 
 fn draw_cosmetic_hat(c: &mut Canvas, p: &Palette, a: &Anim, hat: u8) {
-    let y = 12 + a.bob;
+    let y = 11 + a.bob;
     match hat {
         1 => {
-            c.rect(16, y, 8, 2, p.cloth);
-            c.rect(16, y, 8, 1, p.cloth_light);
-            c.rect(23, y + 1, 2, 3, p.cloth_dark);
-            c.set(25, y + 3, p.cloth);
+            // Banda de tela anudada.
+            c.rect(15, y, 10, 1, p.cloth);
+            c.rect(15, y, 10, 1, p.cloth_light);
+            c.rect(24, y + 1, 2, 3, p.cloth_dark);
+            c.set(26, y + 3, p.cloth);
         }
         2 => {
-            c.rect(16, y - 4, 8, 1, p.gold);
-            c.rect(16, y - 3, 1, 1, p.gold);
-            c.rect(23, y - 3, 1, 1, p.gold);
-            c.set(19, y - 4, p.glow);
+            // Aureola.
+            c.rect(16, y - 3, 8, 1, p.gold);
+            c.set(16, y - 2, p.gold);
+            c.set(23, y - 2, p.gold);
+            c.set(19, y - 3, p.glow);
         }
         3 => {
+            // Yelmo cerrado con ranura encendida.
             c.rect(15, y - 1, 10, 6, p.metal);
             c.rect(15, y - 1, 10, 1, p.metal_light);
-            c.rect(16, y + 1, 8, 2, OUTLINE);
-            c.rect(17, y + 1, 6, 1, Color::new(0.17, 0.21, 0.29, 1.0));
+            c.rect(16, y + 2, 8, 1, OUTLINE);
+            c.rect(17, y + 2, 6, 1, Color::new(0.17, 0.21, 0.29, 1.0));
             c.rect(19, y - 2, 2, 1, p.gold);
         }
         4 => {
-            c.rect(15, y - 3, 10, 2, p.gold);
-            c.rect(15, y - 4, 1, 1, p.gold);
-            c.rect(19, y - 5, 2, 2, p.gold);
-            c.rect(24, y - 4, 1, 1, p.gold);
-            c.set(20, y - 3, p.glow);
+            // Corona de tres púas.
+            c.rect(15, y - 2, 10, 2, p.gold);
+            c.rect(15, y - 2, 10, 1, lighten(p.gold, 0.28));
+            c.rect(15, y - 4, 2, 2, p.gold);
+            c.rect(19, y - 5, 2, 3, p.gold);
+            c.rect(23, y - 4, 2, 2, p.gold);
+            c.set(19, y - 2, p.glow);
         }
         5 => {
-            c.rect(14, y - 2, 2, 4, p.bone);
-            c.rect(24, y - 2, 2, 4, p.bone);
-            c.rect(13, y - 3, 1, 2, p.bone_dark);
-            c.rect(26, y - 3, 1, 2, p.bone_dark);
+            // Cuernos.
+            c.rect(13, y - 1, 2, 4, p.bone);
+            c.rect(25, y - 1, 2, 4, p.bone);
+            c.rect(12, y - 2, 1, 2, p.bone_dark);
+            c.rect(27, y - 2, 1, 2, p.bone_dark);
         }
         6 => {
-            c.rect(17, y - 4, 6, 1, p.gold);
-            c.rect(16, y - 3, 1, 1, p.gold);
-            c.rect(23, y - 3, 1, 1, p.gold);
+            // Diadema.
+            c.rect(16, y - 3, 8, 1, p.gold);
+            c.set(15, y - 2, p.gold);
+            c.set(24, y - 2, p.gold);
+            c.set(20, y - 3, p.glow);
         }
         7 => {
-            c.rect(12, y - 2, 16, 2, p.cloth_dark);
-            c.rect(13, y - 2, 14, 1, p.cloth_light);
-            c.rect(15, y - 4, 10, 2, p.cloth);
-            c.rect(17, y - 6, 6, 2, p.cloth);
-            c.rect(19, y - 8, 2, 2, p.cloth_light);
-            c.set(20, y - 3, p.gold);
+            // Capucha alta.
+            c.rect(13, y - 1, 14, 1, p.cloth_dark);
+            c.rect(14, y - 2, 12, 1, p.cloth_dark);
+            c.rect(15, y - 3, 10, 1, p.cloth);
+            c.rect(17, y - 5, 6, 2, p.cloth);
+            c.rect(19, y - 7, 2, 2, p.cloth_light);
+            c.set(20, y - 2, p.gold);
         }
         _ => {}
     }
 }
 
 fn draw_mask(c: &mut Canvas, p: &Palette, a: &Anim, mask: u8) {
-    let y = 12 + a.bob;
+    let y = 11 + a.bob;
     match mask {
         1 => {
-            c.rect(16, y + 3, 8, 2, OUTLINE);
-            c.rect(17, y + 3, 6, 1, Color::new(0.12, 0.10, 0.16, 1.0));
+            // Venda de tela sobre los ojos, con nudo lateral.
+            c.rect(15, y + 3, 10, 2, p.cloth_dark);
+            c.rect(15, y + 3, 10, 1, p.cloth);
+            c.rect(24, y + 4, 2, 2, p.cloth_dark);
+            c.set(25, y + 5, p.cloth_light);
         }
         2 => {
-            c.rect(17, y + 5, 6, 2, RED);
-            c.rect(17, y + 5, 6, 1, lighten(RED, 0.25));
+            // Sangre en la boca.
+            c.rect(17, y + 7, 6, 1, RED);
+            c.rect(17, y + 7, 6, 1, lighten(RED, 0.22));
+            c.set(19, y + 8, RED);
         }
         3 => {
-            c.rect(16, y + 2, 8, 6, p.bone);
-            c.rect(17, y + 3, 2, 2, OUTLINE);
-            c.rect(21, y + 3, 2, 2, OUTLINE);
-            c.rect(19, y + 5, 2, 1, p.bone_dark);
+            // Media máscara de calavera en la mandíbula.
+            c.rect(15, y + 6, 10, 2, p.bone);
+            c.rect(16, y + 6, 2, 1, OUTLINE);
+            c.rect(22, y + 6, 2, 1, OUTLINE);
+            c.rect(18, y + 8, 4, 1, p.bone_dark);
         }
         4 => {
-            c.rect(16, y + 3, 8, 2, p.accent);
-            c.rect(17, y + 3, 6, 1, p.glow);
+            // Banda luminosa en la frente.
+            c.rect(15, y + 2, 10, 1, p.accent);
+            c.rect(16, y + 2, 8, 1, p.glow);
         }
         5 => {
-            c.line(18, y + 2, 22, y + 6, RED);
+            // Cicatriz en la mejilla.
+            c.set(23, y + 4, RED);
+            c.set(23, y + 5, RED);
+            c.set(22, y + 6, RED);
         }
         6 => {
-            c.rect(17, y + 4, 2, 1, RED);
-            c.rect(21, y + 4, 2, 1, RED);
+            // Pintura de colmillos.
+            c.rect(17, y + 7, 1, 2, RED);
+            c.rect(22, y + 7, 1, 2, RED);
         }
         7 => {
-            c.rect(16, y + 2, 8, 6, p.cloth_dark);
-            c.rect(17, y + 3, 6, 1, p.cloth);
+            // Sombra de capucha sobre la frente.
+            c.rect(15, y + 2, 10, 1, p.cloth_dark);
         }
         _ => {}
     }
 }
 
 fn draw_shield(c: &mut Canvas, p: &Palette, a: &Anim) {
-    let x = 6;
+    let x = 4;
     let y = 22 + a.bob;
-    c.rect(x, y, 8, 9, p.metal_dark);
-    c.rect(x + 1, y + 1, 6, 7, p.metal);
-    c.rect(x + 1, y + 1, 6, 1, p.metal_light);
-    c.rect(x + 1, y + 7, 6, 1, p.metal_dark);
-    // Cruz dorada y remaches.
-    c.rect(x + 3, y + 2, 2, 5, p.gold);
-    c.rect(x + 2, y + 3, 4, 2, p.gold);
-    c.set(x + 3, y + 4, p.metal_dark);
-    c.set(x + 1, y + 2, p.metal_light);
-    c.set(x + 6, y + 2, p.metal_light);
-    c.set(x + 1, y + 6, p.metal_light);
-    c.set(x + 6, y + 6, p.metal_light);
-    // Mano que sujeta el borde derecho del escudo.
-    c.rect(x + 7, y + 3, 2, 2, p.skin);
-    c.set(x + 8, y + 4, p.skin_dark);
+    // Escudo en cometa: borde oscuro, campo de acero y umbo dorado.
+    c.rect(x + 3, y, 4, 1, p.metal_dark);
+    c.rect(x + 1, y + 1, 8, 4, p.metal_dark);
+    c.rect(x + 2, y + 5, 6, 1, p.metal_dark);
+    c.rect(x + 3, y + 6, 4, 1, p.metal_dark);
+    c.rect(x + 4, y + 7, 2, 1, p.metal_dark);
+    c.rect(x + 3, y + 1, 3, 1, p.metal);
+    c.rect(x + 2, y + 2, 5, 3, p.metal);
+    c.rect(x + 3, y + 5, 3, 1, p.metal);
+    c.rect(x + 2, y + 2, 1, 3, p.metal_light);
+    c.rect(x + 3, y + 1, 3, 1, p.metal_light);
+    c.rect(x + 6, y + 2, 1, 3, p.metal_dark);
+    c.rect(x + 4, y + 2, 2, 2, p.gold);
+    c.set(x + 4, y + 2, p.glow);
+    // Mano que sujeta el borde derecho.
+    c.rect(x + 9, y + 2, 2, 2, p.skin);
+    c.set(x + 10, y + 3, p.skin_dark);
 }
 
 fn sword(c: &mut Canvas, p: &Palette, hx: i32, hy: i32, arc: f32) {
@@ -725,7 +824,7 @@ fn sword(c: &mut Canvas, p: &Palette, hx: i32, hy: i32, arc: f32) {
     let bx = hx - (angle.cos() * 2.6).round() as i32;
     let by = hy - (angle.sin() * 2.6).round() as i32;
     c.thick_line(hx, hy, bx, by, 2, p.leather_dark);
-    c.rect(bx - 1, by - 1, 3, 3, p.gold);
+    c.rect(bx, by, 2, 2, p.gold);
     c.set(bx, by, p.glow);
 }
 
@@ -738,7 +837,7 @@ fn bow(c: &mut Canvas, p: &Palette, hx: i32, hy: i32, arc: f32) {
     c.line(cx + 3, hy - 4, cx + 3, hy + 1, p.leather);
     c.line(cx + 3, hy + 1, cx + 2, bottom - 3, p.leather);
     c.line(cx + 2, bottom - 3, cx - 1, bottom, p.leather);
-    c.line(cx - 1, top, cx - 1, bottom, p.metal_light);
+    c.line(cx - 1, top, cx - 1, bottom, lighten(p.leather, 0.55));
     c.set(cx + 3, hy - 4, p.gold);
     c.set(cx + 3, hy + 1, p.gold);
     if arc > 0.18 {
@@ -794,14 +893,15 @@ fn staff(c: &mut Canvas, p: &Palette, hx: i32, hy: i32, arc: f32, class: Class) 
 }
 
 fn daggers(c: &mut Canvas, p: &Palette, hx: i32, hy: i32, arc: f32) {
-    let reach = 5 + (arc * 2.0).round() as i32;
-    c.line(hx, hy, hx + reach, hy - 4, p.metal_light);
-    c.line(hx, hy + 1, hx + reach, hy - 3, p.metal);
-    c.set(hx + 1, hy, p.leather_dark);
-    let lx = 12;
-    let ly = 28;
-    c.line(lx, ly, lx - reach, ly - 4, p.metal_light);
-    c.line(lx, ly + 1, lx - reach, ly - 3, p.metal);
+    let reach = 4 + (arc * 2.0).round() as i32;
+    // Dos dagas cortas: puño de cuero pegado a la mano y hoja de dos tonos.
+    for (x0, y0, dir) in [(hx, hy, 1), (12, 28, -1)] {
+        c.rect(x0, y0, 1, 2, p.leather_dark);
+        c.line(x0 + dir, y0, x0 + reach * dir, y0 - 3, p.metal_dark);
+        c.line(x0 + dir, y0 + 1, x0 + reach * dir, y0 - 2, p.metal);
+        c.set(x0 + reach * dir, y0 - 3, p.metal_light);
+        c.set(x0 + reach * dir, y0 - 2, p.metal_light);
+    }
 }
 
 fn slash(c: &mut Canvas, p: &Palette, arc: f32) {
@@ -824,22 +924,18 @@ fn slash(c: &mut Canvas, p: &Palette, arc: f32) {
 }
 
 /// Dibuja un héroe pixel art. `pos` es el punto de los pies.
-pub fn draw_hero(
-    pos: Vec2,
+fn hero_canvas(
     class: Class,
     facing: Vec2,
     walk_t: f32,
     moving: bool,
     swing_t: f32,
-    hit_flash: f32,
     skin_tint: Color,
     hat: u8,
     mask: u8,
     time: f32,
-    scale: f32,
-) {
+) -> Canvas {
     let p = palette(class, skin_tint);
-    let flip = facing.x < -0.18;
     let look = if facing.x.abs() > 0.25 { 1 } else { 0 };
     let pace = if moving { 1.0 } else { 0.0 };
     let s = walk_t.sin();
@@ -923,6 +1019,27 @@ pub fn draw_hero(
     }
 
     c.outline(OUTLINE);
+    c
+}
+
+pub fn draw_hero(
+    pos: Vec2,
+    class: Class,
+    facing: Vec2,
+    walk_t: f32,
+    moving: bool,
+    swing_t: f32,
+    hit_flash: f32,
+    skin_tint: Color,
+    hat: u8,
+    mask: u8,
+    time: f32,
+    scale: f32,
+) {
+    let flip = facing.x < -0.18;
+    let c = hero_canvas(class, facing, walk_t, moving, swing_t, skin_tint, hat, mask, time);
+    let swing = (swing_t / 0.16).clamp(0.0, 1.0);
+    let arc = (swing * std::f32::consts::PI).sin();
     let flash = (hit_flash / 0.18).clamp(0.0, 1.0);
     let lunge = if arc > 0.35 { 2.0 } else { 0.0 };
     let draw_pos = pos + vec2(facing.x.signum() * lunge, 0.0);

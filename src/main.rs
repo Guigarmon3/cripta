@@ -127,9 +127,11 @@ pub(crate) fn prepare_shot(game: &mut Game, shot: &str) {
         game.meta.luck_lv = 1;
         game.meta.total_kills = 187;
         game.meta.name = "Lyra".to_owned();
-        game.meta.skin = 3;
-        game.meta.hat = 4;
-        game.meta.mask = 1;
+        // Las capturas de QA muestran el aspecto base para juzgar el arte
+        // del sprite sin cosméticos encima.
+        game.meta.skin = 0;
+        game.meta.hat = 0;
+        game.meta.mask = 0;
         game.meta.owned_skins = 0b0000_0111;
         game.meta.owned_hats = 0b0001_0011;
         game.meta.owned_masks = 0b0010_0011;
@@ -204,6 +206,38 @@ pub(crate) fn prepare_shot(game: &mut Game, shot: &str) {
                     value: 12.0,
                 });
             }
+        }
+        "play_archer" => {
+            game.start_run(Class::Archer);
+            game.floor = 3;
+            game.player.level = 4;
+            game.player.gold = 132;
+            game.player.hp = 70.0;
+            game.player.max_hp = 92.0;
+        }
+        "play_mage" => {
+            game.start_run(Class::Mage);
+            game.floor = 3;
+            game.player.level = 4;
+            game.player.gold = 96;
+            game.player.hp = 66.0;
+            game.player.max_hp = 88.0;
+        }
+        "play_assassin" => {
+            game.start_run(Class::Assassin);
+            game.floor = 3;
+            game.player.level = 4;
+            game.player.gold = 108;
+            game.player.hp = 58.0;
+            game.player.max_hp = 80.0;
+        }
+        "play_necro" => {
+            game.start_run(Class::Necro);
+            game.floor = 3;
+            game.player.level = 4;
+            game.player.gold = 84;
+            game.player.hp = 64.0;
+            game.player.max_hp = 90.0;
         }
         "play_cleric" => {
             game.start_run(Class::Cleric);

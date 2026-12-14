@@ -117,6 +117,7 @@ Pixel art auténtico dibujado a 480×270 y exportado ×3 NEAREST (1440×810), si
 - [Lámina de dirección de arte](docs/arte/cripta-direccion.png)
 - Comparativas antes / después: [combate](docs/arte/comparativa-combate.png) · [menú](docs/arte/comparativa-menu.png) · [jefe](docs/arte/comparativa-jefe.png)
 - Escenario: [suelo limpio y props con contorno](docs/arte/comparativa-escenario.png)
+- Personajes: [antes / después](docs/arte/comparativa-heroes.png) · [las siete clases a escala 1:1](docs/arte/heroes-siete-clases.png)
 - Post-proceso: [comparativa con y sin efecto](docs/arte/comparativa-postproceso.png) · [detalle del ritual](docs/arte/detalle-postproceso-ritual.png) · [detalle de la estatua](docs/arte/detalle-postproceso-estatua.png)
 
 ## Decisiones técnicas
@@ -213,7 +214,7 @@ cargo build       # comprobación de compilación
 cargo build --release
 ```
 
-Las pruebas cubren la lógica pura y el flujo de cada piso. Además, el modo interno `CRIPTA_SHOT` permite renderizar cada pantalla a PNG (`menu`, `play`, `play_cleric`, `play_merchant`, `combat`, `combat_anim`, `combat_anim2`, `aura`, `levelup`, `replace`, `pause`, `dead`, `victory`, `shop`, `locker`, `forge`, `tickets`, `inventory`, `stats`, `map`, `shoproom`, `rest`, `treasure`, `vault`, `doors`, `entry`, `boss`, `boss_idol`, `boss_skin_0`…`boss_skin_11`, `bossintro`, `boss_clear`, `audio`, `library`, `settings`) para revisar la legibilidad sin depender de la entrada del sistema.
+Las pruebas cubren la lógica pura y el flujo de cada piso. Además, el modo interno `CRIPTA_SHOT` permite renderizar cada pantalla a PNG (`menu`, `play`, `play_archer`, `play_mage`, `play_assassin`, `play_necro`, `play_cleric`, `play_merchant`, `combat`, `combat_anim`, `combat_anim2`, `aura`, `levelup`, `replace`, `pause`, `dead`, `victory`, `shop`, `locker`, `forge`, `tickets`, `inventory`, `stats`, `map`, `shoproom`, `rest`, `treasure`, `vault`, `doors`, `entry`, `boss`, `boss_idol`, `boss_skin_0`…`boss_skin_11`, `bossintro`, `boss_clear`, `audio`, `library`, `settings`) para revisar la legibilidad sin depender de la entrada del sistema.
 
 El banco de rendimiento dibuja una escena de combate real sin vsync y deja las métricas en `qa/bench.txt`:
 

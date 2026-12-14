@@ -66,6 +66,32 @@ publicado en `0ac0fa7`; a la derecha, la pasada de escenario del 2026-12-14.
 - Barriles, cajas, urnas y estatuas llevan una silueta de tinta de 1 px detrás,
   el mismo recurso de los sprites, para que no se fundan con el suelo.
 
+### Personajes: cara legible y sombreros enteros
+
+Misma pantalla (Taquilla, mago), antes y después de la pasada del 2026-12-14.
+
+![Comparativa de personajes](comparativa-heroes.png)
+
+- La cara gana **ojos con esclerótica blanca y pupila**, ceja, nariz y boca: a
+  40×42 px el rostro deja de ser una máscara lisa y se lee a simple vista.
+- El **yelmo del caballero** se abre (cúpula, ala, carrilleras y nasal) para que
+  se le vean los ojos; el escudo pasa a cometa con umbo dorado y el peto se
+  reduce a la coraza, no a un bloque claro.
+- El **gorro del mago** es un cono alto con la punta doblada y estrella; el
+  **clérigo** viste crema medio con estola y aureola flotante, sin fundirse en
+  un bloque blanco; el **nigromante** lleva calavera estrecha con cuencas
+  hundidas y dientes; el **asesino**, dagas cortas con puño; el **mercader**,
+  barba con mechones.
+- Las vistas previas (`draw_hero_preview`, menú y taquilla) encuadran el
+  lienzo completo a escala 1.1, así que el sombrero más alto ya no queda
+  cortado por el borde del recuadro.
+- Los **nombres** sobre el héroe se dibujan más pequeños y por encima de la
+  cabeza (`pos.y - 43`), no sobre la cara.
+
+Las siete clases a escala 1:1, tal y como las dibuja `pixel.rs`:
+
+![Las siete clases](heroes-siete-clases.png)
+
 ## Dirección aplicada
 
 - **Resolución:** 480×270 internos, ×3 NEAREST (1440×810). La UI se dibuja
@@ -88,8 +114,12 @@ publicado en `0ac0fa7`; a la derecha, la pasada de escenario del 2026-12-14.
   ancha de tres capas que proyecta un charco de luz cálido amplio (sin halos
   circulares alrededor del cuenco).
 - **Enemigos:** el color del elemento se hunde hacia la tinta para que las
-  túnicas ganen peso; el acento luminoso conserva la saturación. Los sprites
-  de héroes, enemigos y guardianes se mantienen sin cambios en esta pasada.
+  túnicas ganen peso; el acento luminoso conserva la saturación. Los sprites de
+  enemigos y guardianes se mantienen, con sus ojos amarillos de 2 px.
+- **Héroes:** cabeza de 10×9 con ojos de 2×2 (esclerótica, pupila y ceja),
+  nariz y boca de un píxel. Cada clase define su silueta de cabeza: yelmo
+  abierto, capucha, gorro puntiagudo, banda del asesino, calavera del
+  nigromante, capucha crema y sombrero del mercader.
 - **Props:** barriles, cajas, urnas y estatuas se dibujan con contorno de tinta
   de 1 px y volumen de dos tonos, como el resto de los sprites.
 - **Capturas QA:** `CRIPTA_SEED` fija la semilla del mundo solo en las

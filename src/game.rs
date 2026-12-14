@@ -9271,13 +9271,17 @@ impl Game {
                 .any(|p| p.kind == PropKind::Chest && self.player.pos.distance(p.pos) < 44.0);
             if self.current_kind() != RoomKind::Shop && !near_chest {
                 let name = &self.meta.name;
-                let nw = ui.measure(name, 6.0, true);
+                // Rótulo pequeño y por encima de la cabeza: el sprite mide
+                // 42 px de alto a escala 1.35, así que el borde superior del
+                // sombrero más alto queda en pos.y - 41. El nombre se apoya
+                // ahí para no taparle nunca la cara.
+                let nw = ui.measure(name, 4.5, true);
                 ui.text_shadow_world(
                     name,
                     self.player.pos.x - nw * 0.5,
-                    self.player.pos.y - 23.0,
-                    6.0,
-                    Color::from_rgba(242, 238, 252, 235),
+                    self.player.pos.y - 43.0,
+                    4.5,
+                    Color::from_rgba(242, 238, 252, 225),
                     true,
                 );
             }
@@ -14982,7 +14986,7 @@ fn draw_hero_preview(
         hat,
         mask,
         time,
-        1.25,
+        1.1,
     );
     set_default_camera();
 }
