@@ -116,6 +116,7 @@ Pixel art auténtico dibujado a 480×270 y exportado ×3 NEAREST (1440×810), si
 
 - [Lámina de dirección de arte](docs/arte/cripta-direccion.png)
 - Comparativas antes / después: [combate](docs/arte/comparativa-combate.png) · [menú](docs/arte/comparativa-menu.png) · [jefe](docs/arte/comparativa-jefe.png)
+- Escenario: [suelo limpio y props con contorno](docs/arte/comparativa-escenario.png)
 - Post-proceso: [comparativa con y sin efecto](docs/arte/comparativa-postproceso.png) · [detalle del ritual](docs/arte/detalle-postproceso-ritual.png) · [detalle de la estatua](docs/arte/detalle-postproceso-estatua.png)
 
 ## Decisiones técnicas

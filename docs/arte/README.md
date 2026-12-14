@@ -52,6 +52,20 @@ sobre la misma escena y semilla.
 Detalles al 200 %: [círculo ritual](detalle-postproceso-ritual.png) ·
 [estatua y brasero](detalle-postproceso-estatua.png).
 
+### Escenario: suelo limpio y props con contorno
+
+Capturas reales de la misma escena y semilla. A la izquierda, el estado
+publicado en `0ac0fa7`; a la derecha, la pasada de escenario del 2026-12-14.
+
+![Comparativa de escenario](comparativa-escenario.png)
+
+- Se retiraron las runas doradas sueltas del suelo: a 480×270 se leían como
+  objetos recogibles y competían con las monedas y los orbes.
+- Las grietas se reducen (`n2 > 0.90`) y el bisel de cada losa gana contraste
+  (`hi` 0.72, `lo` 0.95) para que la rejilla de 32×32 se lea sin ruido.
+- Barriles, cajas, urnas y estatuas llevan una silueta de tinta de 1 px detrás,
+  el mismo recurso de los sprites, para que no se fundan con el suelo.
+
 ## Dirección aplicada
 
 - **Resolución:** 480×270 internos, ×3 NEAREST (1440×810). La UI se dibuja
@@ -62,7 +76,8 @@ Detalles al 200 %: [círculo ritual](detalle-postproceso-ritual.png) ·
 - **Luz:** emisiva por props (portal teal, braseros de ascuas, ídolo, gemas),
   ambiente frío (0.62, 0.66, 0.90) y viñeta suave.
 - **Materia:** losas de 32×32 con bisel, muro norte de ladrillo más oscuro que
-  el suelo, musgo, grietas, runas y círculos rituales. Las salas grandes y
+  el suelo, musgo, grietas contenidas y círculos rituales. Las runas doradas
+  sueltas se retiraron porque parecían objetos recogibles. Las salas grandes y
   gigantes ganan altura de muro para que el santuario y los estandartes tengan
   sitio. En el juego se añaden braseros, antorchas, medallones, estandartes con
   llave, estanterías de pociones, columnas con basa y capitel, y huesos.
@@ -73,7 +88,10 @@ Detalles al 200 %: [círculo ritual](detalle-postproceso-ritual.png) ·
   ancha de tres capas que proyecta un charco de luz cálido amplio (sin halos
   circulares alrededor del cuenco).
 - **Enemigos:** el color del elemento se hunde hacia la tinta para que las
-  túnicas ganen peso; el acento luminoso conserva la saturación.
+  túnicas ganen peso; el acento luminoso conserva la saturación. Los sprites
+  de héroes, enemigos y guardianes se mantienen sin cambios en esta pasada.
+- **Props:** barriles, cajas, urnas y estatuas se dibujan con contorno de tinta
+  de 1 px y volumen de dos tonos, como el resto de los sprites.
 - **Capturas QA:** `CRIPTA_SEED` fija la semilla del mundo solo en las
   capturas; la escena `combat` usa la semilla 1 y una sala Grande con puertas
   este/oeste para comparar siempre el mismo encuadre.
@@ -107,4 +125,6 @@ Detalles al 200 %: [círculo ritual](detalle-postproceso-ritual.png) ·
 ## Estado
 
 Dirección **aplicada al juego** (2026-12-14). Los conceptos se conservan como
-referencia de arte.
+referencia de arte. Ese mismo día se limpió el suelo (fuera runas sueltas,
+menos grietas y bisel más marcado) y se dio contorno de tinta a los props;
+los sprites de personajes no se tocaron.

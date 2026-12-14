@@ -1995,6 +1995,10 @@ pub fn draw_prop(kind: PropKind, pos: Vec2, hit_flash: f32, time: f32, alpha: f3
             let w = 13.0;
             let h = 18.0;
             let body = with_alpha(wood, a);
+            let ink = Color::new(0.055, 0.045, 0.075, a);
+            draw_rectangle(pos.x - w * 0.5 - 1.0, pos.y - h, w + 2.0, h, ink);
+            draw_circle(pos.x, pos.y - h, w * 0.5 + 1.0, ink);
+            draw_circle(pos.x, pos.y, w * 0.5 + 1.0, ink);
             draw_rectangle(pos.x - w * 0.5, pos.y - h, w, h, body);
             draw_circle(pos.x, pos.y - h, w * 0.5, body);
             draw_circle(pos.x, pos.y, w * 0.5, with_alpha(wood_dark, a));
@@ -2033,6 +2037,13 @@ pub fn draw_prop(kind: PropKind, pos: Vec2, hit_flash: f32, time: f32, alpha: f3
             let w = 14.0;
             let h = 13.0;
             let body = with_alpha(wood, a);
+            draw_rectangle(
+                pos.x - w * 0.5 - 1.0,
+                pos.y - h - 1.0,
+                w + 2.0,
+                h + 1.0,
+                Color::new(0.055, 0.045, 0.075, a),
+            );
             draw_rectangle(pos.x - w * 0.5, pos.y - h, w, h, body);
             draw_rectangle(pos.x - w * 0.5, pos.y - h, w, 1.8, with_alpha(wood_hi, a));
             // Tablones y refuerzos en aspa.
@@ -2083,6 +2094,10 @@ pub fn draw_prop(kind: PropKind, pos: Vec2, hit_flash: f32, time: f32, alpha: f3
         }
         PropKind::Urn => {
             let body = with_alpha(wood, a);
+            let ink = Color::new(0.055, 0.045, 0.075, a);
+            draw_ellipse(pos.x, pos.y - 6.0, 6.4, 7.2, 0.0, ink);
+            draw_rectangle(pos.x - 4.4, pos.y - 14.0, 8.8, 5.0, ink);
+            draw_rectangle(pos.x - 5.6, pos.y - 2.4, 11.2, 2.6, ink);
             draw_ellipse(pos.x, pos.y - 5.0, 5.4, 6.2, 0.0, body);
             draw_ellipse(
                 pos.x,
@@ -2117,6 +2132,15 @@ pub fn draw_prop(kind: PropKind, pos: Vec2, hit_flash: f32, time: f32, alpha: f3
         }
         PropKind::Statue => {
             let body = with_alpha(stone, a);
+            let ink = Color::new(0.055, 0.045, 0.075, a);
+            draw_rectangle(pos.x - 7.0, pos.y - 5.0, 14.0, 5.0, ink);
+            draw_triangle(
+                vec2(pos.x, pos.y - 23.5),
+                vec2(pos.x - 6.2, pos.y - 6.0),
+                vec2(pos.x + 6.2, pos.y - 6.0),
+                ink,
+            );
+            draw_circle(pos.x, pos.y - 22.0, 4.6, ink);
             // Pedestal.
             draw_rectangle(
                 pos.x - 6.0,

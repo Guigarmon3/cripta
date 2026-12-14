@@ -209,8 +209,8 @@ pub fn draw_floor(l: f32, r: f32, t: f32, b: f32, seed: u32, accent: Color, boss
             // Cara de la losa.
             draw_rectangle(x + 1.0, y + 1.0, w - 2.0, h - 2.0, base);
             // Bisel: luz arriba/izquierda, sombra abajo/derecha.
-            let hi = mix(base, SLATE_HI, 0.60);
-            let lo = mix(base, SLATE_LO, 0.85);
+            let hi = mix(base, SLATE_HI, 0.72);
+            let lo = mix(base, SLATE_LO, 0.95);
             draw_rectangle(x + 1.0, y + 1.0, w - 2.0, 1.0, hi);
             draw_rectangle(x + 1.0, y + 1.0, 1.0, h - 2.0, alpha(hi, 0.72));
             draw_rectangle(x + 1.0, y + h - 2.0, w - 2.0, 1.0, lo);
@@ -234,14 +234,14 @@ pub fn draw_floor(l: f32, r: f32, t: f32, b: f32, seed: u32, accent: Color, boss
                 );
             }
             // Brillo de esquina: la marca de luz de las losas del concepto.
-            if n > 0.50 && w > 8.0 && h > 8.0 {
+            if n > 0.62 && w > 8.0 && h > 8.0 {
                 draw_rectangle(x + 2.0, y + 2.0, w * 0.36, 1.0, alpha(SLATE_HI, 0.42));
                 draw_rectangle(x + 2.0, y + 2.0, 1.0, h * 0.28, alpha(SLATE_HI, 0.28));
                 draw_rectangle(x + 2.0, y + 3.0, 2.0, 1.0, alpha(SLATE_HI, 0.62));
                 draw_rectangle(x + 3.0, y + 2.0, 1.0, 2.0, alpha(SLATE_HI, 0.62));
             }
             // Grietas quebradas.
-            if n2 > 0.80 && w > 12.0 && h > 12.0 {
+            if n2 > 0.90 && w > 12.0 && h > 12.0 {
                 let mut cx = x + 5.0 + hash(seed, row, col + 90) * (w - 14.0);
                 let mut cy = y + 5.0 + hash(seed, row + 90, col) * (h - 14.0);
                 for s in 0..3u32 {
@@ -263,17 +263,6 @@ pub fn draw_floor(l: f32, r: f32, t: f32, b: f32, seed: u32, accent: Color, boss
                 draw_rectangle(mx + 1.0, my - 1.0, 2.0, 2.0, MOSS1);
                 px(mx + 4.0, my + 1.0, MOSS0);
                 px(mx + 2.0, my - 2.0, MOSS2);
-            }
-            // Runa cuadrada dorada o teal, muy tenue.
-            if n > 0.86 && w > 14.0 && h > 14.0 {
-                let rx = x + (w * 0.5).floor() - 2.0;
-                let ry = y + (h * 0.5).floor() - 2.0;
-                let rune = if n > 0.93 { accent } else { GOLD1 };
-                draw_rectangle(rx, ry, 5.0, 1.0, alpha(rune, 0.55));
-                draw_rectangle(rx, ry + 4.0, 5.0, 1.0, alpha(rune, 0.55));
-                draw_rectangle(rx, ry, 1.0, 5.0, alpha(rune, 0.55));
-                draw_rectangle(rx + 4.0, ry, 1.0, 5.0, alpha(rune, 0.55));
-                px(rx + 2.0, ry + 2.0, alpha(GOLD2, 0.55));
             }
         }
     }
