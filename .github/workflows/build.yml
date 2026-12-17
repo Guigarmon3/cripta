@@ -29,7 +29,7 @@ jobs:
 
     steps:
       - name: Descarga el repositorio
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Instala las dependencias de Linux
         if: runner.os == 'Linux'
@@ -58,7 +58,7 @@ jobs:
           cp assets/OFL.txt package/
 
       - name: Publica el artefacto
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: ${{ matrix.artifact }}
           path: package/
