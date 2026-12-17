@@ -46,6 +46,9 @@ jobs:
       - name: Compila en modo release
         run: cargo build --release
 
+      - name: Ejecuta los tests
+        run: cargo test --locked
+
       - name: Prepara el paquete
         shell: bash
         run: |
