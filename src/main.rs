@@ -8,6 +8,7 @@ mod buffs;
 mod demo;
 mod figures;
 mod game;
+mod net;
 mod pixel;
 mod post;
 mod save;
@@ -61,7 +62,7 @@ fn window_conf() -> Conf {
         platform.swap_interval = Some(0);
     }
     Conf {
-        window_title: "CRIPTA".to_owned(),
+        window_title: std::env::var("CRIPTA_TITLE").unwrap_or_else(|_| "CRIPTA".to_owned()),
         window_width: width,
         window_height: height,
         window_resizable: true,
@@ -142,6 +143,20 @@ pub(crate) fn prepare_shot(game: &mut Game, shot: &str) {
         "menu" => {
             game.screen = Screen::Menu;
             game.menu_index = 0;
+        }
+        "lan" => {
+            game.screen = Screen::Lan;
+            game.lan_ui.status_host =
+                "Sala abierta en 192.168.1.42:47777. Esperando invitado...".to_owned();
+            game.lan_ui.status_client = "Escribe la IP del anfitrión o pulsa Buscar.".to_owned();
+            game.lan_ui.rooms.push(game::LanRoom {
+                addr: "192.168.1.42:47777".parse().unwrap(),
+                name: "Lyra".to_owned(),
+                class: 0,
+                players: 1,
+                in_run: false,
+                seen_at: 0.0,
+            });
         }
         "shop" => {
             game.screen = Screen::Shop;
@@ -403,6 +418,30 @@ pub(crate) fn prepare_shot(game: &mut Game, shot: &str) {
                 game.rooms[i].vault_open = true;
                 game.enter_room(i, 4);
                 game.player.pos = vec2(240.0, 196.0);
+            }
+        }
+        "door" | "door_dialog" | "door_half" => {
+            game.start_run(Class::Knight);
+            game.floor = 4;
+            let idx = game.room_index;
+            game.rooms[idx].cleared = true;
+            game.cleared = true;
+            let dir = (0..4)
+                .find(|&d| game.rooms[idx].doors[d])
+                .unwrap_or(2);
+            let (l, r, t, b) = game.rooms[idx].size.bounds();
+            let (dp, inward) = match dir {
+                0 => (vec2((l + r) * 0.5, t), vec2(0.0, 27.0)),
+                1 => (vec2(r, (t + b) * 0.5), vec2(-27.0, 0.0)),
+                2 => (vec2((l + r) * 0.5, b), vec2(0.0, -27.0)),
+                _ => (vec2(l, (t + b) * 0.5), vec2(27.0, 0.0)),
+            };
+            game.player.pos = dp + inward;
+            if shot != "door" {
+                game.door_ask = Some(dir);
+                game.door_open_dir = Some(dir);
+                game.door_choice = 0;
+                game.door_open_t = if shot == "door_half" { 0.45 } else { 1.0 };
             }
         }
         "bridge" | "doors" => {
@@ -714,6 +753,8 @@ async fn main() {
     let mut game = Game::new(meta);
     sfx.set_volumes(game.meta.music_vol, game.meta.sfx_vol, game.meta.enemy_vol);
     sfx.set_music_enabled(game.music_on);
+    let mut net = net::Net::new();
+    net.apply_env(&mut game);
 
     if std::env::var("CRIPTA_BENCH").is_ok() {
         sfx.set_volumes(0, 0, 0);
@@ -810,6 +851,7 @@ async fn main() {
 
         // Una sola actualización por fotograma: las pulsaciones se leen una
         // vez y los menús responden al instante sin repetir acciones.
+        net.poll(&mut game, &mut sfx, frame);
         game.update(frame, &mut sfx);
 
         fps_acc += frame;
@@ -821,7 +863,12 @@ async fn main() {
             fps_frames = 0;
         }
 
-        draw_frame(&game, &sprites, &fonts, &target, &post);
+        if net.is_client(&game) {
+            net.draw_client(&game, &sprites, &fonts, &post);
+        } else {
+            draw_frame(&game, &sprites, &fonts, &target, &post);
+        }
+        net.after_draw(&game, &target);
 
         next_frame().await;
     }

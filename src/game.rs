@@ -10,8 +10,13 @@ use crate::ui::Ui;
 use crate::weapons::{self, WeaponEffect};
 use macroquad::prelude::*;
 use std::fmt::Write as FmtWrite;
+use std::net::SocketAddr;
 
 const GRID: i32 = 5;
+/// Alto de la cabecera y del pie del HUD. La cámara ocupa justo el hueco entre
+/// ambos, sin bandas de vacío.
+pub const HUD_TOP: f32 = 29.0;
+pub const HUD_BOTTOM: f32 = 242.0;
 const ARENA_L: f32 = 24.0;
 const ARENA_R: f32 = 456.0;
 const ARENA_T: f32 = 44.0;
@@ -26,7 +31,7 @@ const C_GREEN: Color = Color::new(0.42, 0.85, 0.48, 1.0);
 const C_CYAN: Color = Color::new(0.40, 0.90, 0.90, 1.0);
 const C_PURPLE: Color = Color::new(0.72, 0.44, 0.92, 1.0);
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Screen {
     Menu,
     Playing,
@@ -43,6 +48,8 @@ pub enum Screen {
     Inventory,
     Tickets,
     Forge,
+    Lan,
+    Guest,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -66,18 +73,6 @@ impl RoomKind {
             RoomKind::Rest => "Sala de descanso",
             RoomKind::Treasure => "Cámara del tesoro",
             RoomKind::Vault => "Bóveda sellada",
-        }
-    }
-
-    pub fn short(self) -> &'static str {
-        match self {
-            RoomKind::Start => "Entrada",
-            RoomKind::Combat => "Combate",
-            RoomKind::Boss => "Guardián",
-            RoomKind::Shop => "Tienda",
-            RoomKind::Rest => "Descanso",
-            RoomKind::Treasure => "Tesoro",
-            RoomKind::Vault => "Bóveda",
         }
     }
 
@@ -117,14 +112,17 @@ impl RoomSize {
     /// Límites interiores de la sala dentro del mundo de 480x270. El borde
     /// inferior queda siempre por encima del HUD para no tapar las puertas.
     pub fn bounds(self) -> (f32, f32, f32, f32) {
+        // La cámara ocupa todo el campo de juego entre cabecera y pie. El
+        // tamaño de la sala se nota en los metros de suelo y en la altura del
+        // muro norte, no en un marco de vacío alrededor.
         match self {
-            RoomSize::Tiny => (150.0, 330.0, 92.0, 202.0),
-            RoomSize::Small => (118.0, 362.0, 76.0, 212.0),
-            RoomSize::Medium => (64.0, 416.0, 62.0, 222.0),
+            RoomSize::Tiny => (58.0, 422.0, 92.0, 239.0),
+            RoomSize::Small => (46.0, 434.0, 76.0, 240.0),
+            RoomSize::Medium => (32.0, 448.0, 62.0, 240.0),
             // Las salas grandes ganan altura de muro (como los conceptos):
             // más lienzo para el santuario y los estandartes.
-            RoomSize::Large => (28.0, 452.0, 74.0, 228.0),
-            RoomSize::Giant => (16.0, 464.0, 70.0, 228.0),
+            RoomSize::Large => (18.0, 462.0, 74.0, 241.0),
+            RoomSize::Giant => (8.0, 472.0, 70.0, 241.0),
         }
     }
 }
@@ -1073,6 +1071,82 @@ fn burst(particles: &mut Vec<Particle>, pos: Vec2, count: usize, color: Color, s
     }
 }
 
+/// Rotura de un proyectil al chocar. Los fragmentos salen en abanico hacia
+/// atrás (como si el proyectil se deshiciera contra la superficie), con un
+/// destello blanco y una onda corta. Es la animación que pide el impacto:
+/// el ítem deja de existir, no desaparece sin más.
+fn shatter_projectile(
+    particles: &mut Vec<Particle>,
+    rings: &mut Vec<Ring>,
+    pos: Vec2,
+    color: Color,
+    dir: Vec2,
+    big: bool,
+) {
+    let d = safe_norm(dir);
+    let count = if big { 13 } else { 9 };
+    for i in 0..count {
+        let spread = (i as f32 / (count - 1) as f32 - 0.5) * 2.0;
+        let side = vec2(-d.y, d.x) * spread;
+        let back = -d * (24.0 + (i % 3) as f32 * 14.0);
+        let v = back + side * 62.0;
+        let life = 0.20 + (i % 4) as f32 * 0.05;
+        let size = if i % 3 == 0 { 2.4 } else { 1.3 + (i % 2) as f32 * 0.7 };
+        spawn_particle(particles, pos, v, life, size, color, 55.0, 1.6);
+    }
+    // Núcleo encendido y chispa blanca: el golpe se lee incluso a 480x270.
+    spawn_particle(
+        particles,
+        pos,
+        Vec2::ZERO,
+        0.09,
+        if big { 5.2 } else { 3.8 },
+        C_WHITE,
+        0.0,
+        0.0,
+    );
+    spawn_particle(
+        particles,
+        pos,
+        -d * 34.0,
+        0.17,
+        2.0,
+        C_WHITE,
+        0.0,
+        2.0,
+    );
+    spawn_ring(
+        rings,
+        pos,
+        1.0,
+        if big { 14.0 } else { 9.5 },
+        0.18,
+        color,
+        1.2,
+    );
+}
+
+/// Rotura de un prop: astillas grandes con gravedad, polvo y una onda. Se
+/// lanza al destruir barriles, cajas, urnas y estatuas.
+fn debris_burst(particles: &mut Vec<Particle>, rings: &mut Vec<Ring>, pos: Vec2, color: Color) {
+    for i in 0..16 {
+        let a = i as f32 * 2.399 + pos.y * 0.05;
+        let speed = 30.0 + (i % 5) as f32 * 14.0;
+        spawn_particle(
+            particles,
+            pos + vec2((i % 3) as f32 - 1.0, (i % 4) as f32 * 0.5 - 1.0),
+            vec2(a.cos(), a.sin()) * speed + vec2(0.0, -34.0),
+            0.34 + (i % 4) as f32 * 0.07,
+            1.6 + (i % 3) as f32 * 0.9,
+            color,
+            150.0,
+            1.2,
+        );
+    }
+    spawn_particle(particles, pos, Vec2::ZERO, 0.10, 4.5, C_WHITE, 0.0, 0.0);
+    spawn_ring(rings, pos, 3.0, 24.0, 0.26, color, 1.5);
+}
+
 fn spawn_ring(
     rings: &mut Vec<Ring>,
     pos: Vec2,
@@ -1123,10 +1197,169 @@ fn spawn_number(floaters: &mut Vec<Floater>, pos: Vec2, value: i32, color: Color
     }
 }
 
+/// Segundo héroe del cooperativo LAN. Lo simula el anfitrión a partir de la
+/// entrada que llega del invitado.
+pub struct GuestHero {
+    pub class: Class,
+    pub name: String,
+    pub pos: Vec2,
+    pub facing: Vec2,
+    pub hp: f32,
+    pub max_hp: f32,
+    pub base_max_hp: f32,
+    pub speed: f32,
+    pub base_damage: f32,
+    pub damage: f32,
+    pub attack_speed: f32,
+    pub attack_t: f32,
+    pub range: f32,
+    pub crit: f32,
+    pub crit_mult: f32,
+    pub armor: f32,
+    pub block: f32,
+    pub lifesteal: f32,
+    pub regen: f32,
+    pub execute: f32,
+    pub dash_cd: f32,
+    pub dash_cd_max: f32,
+    pub dash_t: f32,
+    pub dash_dir: Vec2,
+    pub invuln: f32,
+    pub hit_flash: f32,
+    pub swing_t: f32,
+    pub walk_t: f32,
+    pub moving: bool,
+    pub slow_t: f32,
+    pub spike_t: f32,
+    pub level: u32,
+    pub downed: bool,
+    pub down_t: f32,
+    pub revive_t: f32,
+    pub in_dir: Vec2,
+    pub in_dash: bool,
+    pub in_interact: bool,
+    pub in_dash_prev: bool,
+    pub in_interact_prev: bool,
+    pub emote_cd: f32,
+    pub floor_seen: u32,
+    pub room_seen: usize,
+    pub revive_pct: f32,
+}
+
+impl GuestHero {
+    pub fn new(class: Class, name: &str) -> Self {
+        let p = Player::new(class, &Meta::default());
+        Self {
+            class,
+            name: crate::net::clean_name(name),
+            pos: vec2(240.0, 198.0),
+            facing: vec2(0.0, 1.0),
+            hp: p.max_hp,
+            max_hp: p.max_hp,
+            base_max_hp: p.max_hp,
+            speed: p.speed,
+            base_damage: p.damage,
+            damage: p.damage,
+            attack_speed: p.attack_speed,
+            attack_t: 0.0,
+            range: p.range,
+            crit: p.crit,
+            crit_mult: p.crit_mult,
+            armor: p.armor,
+            block: p.block,
+            lifesteal: p.lifesteal,
+            regen: p.regen,
+            execute: p.execute,
+            dash_cd: 0.0,
+            dash_cd_max: p.dash_cd_max,
+            dash_t: 0.0,
+            dash_dir: vec2(1.0, 0.0),
+            invuln: 0.0,
+            hit_flash: 0.0,
+            swing_t: 0.0,
+            walk_t: 0.0,
+            moving: false,
+            slow_t: 0.0,
+            spike_t: 0.0,
+            level: 1,
+            downed: false,
+            down_t: 0.0,
+            revive_t: 0.0,
+            in_dir: Vec2::ZERO,
+            in_dash: false,
+            in_interact: false,
+            in_dash_prev: false,
+            in_interact_prev: false,
+            emote_cd: 0.0,
+            floor_seen: 0,
+            room_seen: usize::MAX,
+            revive_pct: 0.0,
+        }
+    }
+}
+
+/// Acciones que el vestíbulo LAN pide al módulo de red.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum LanAction {
+    Host,
+    CloseHost,
+    Start,
+    Join,
+    Discover,
+}
+
+#[derive(Clone)]
+pub struct LanRoom {
+    pub addr: SocketAddr,
+    pub name: String,
+    pub class: u8,
+    pub players: u8,
+    pub in_run: bool,
+    pub seen_at: f64,
+}
+
+pub struct LanUi {
+    pub hosting: bool,
+    pub connecting: bool,
+    pub editing_ip: bool,
+    pub ip: String,
+    pub host_class: usize,
+    pub guest_class: usize,
+    pub host_guest: Option<(String, u8)>,
+    pub status_host: String,
+    pub status_client: String,
+    pub rooms: Vec<LanRoom>,
+    pub action: Option<LanAction>,
+    pub tick: f32,
+    pub esc_guard: f32,
+}
+
+impl Default for LanUi {
+    fn default() -> Self {
+        Self {
+            hosting: false,
+            connecting: false,
+            editing_ip: false,
+            ip: String::new(),
+            host_class: 0,
+            guest_class: 1,
+            host_guest: None,
+            status_host: "Crea una sala o busca partidas en tu red local.".to_owned(),
+            status_client: "Escribe la IP del anfitrión o pulsa Buscar.".to_owned(),
+            rooms: Vec::new(),
+            action: None,
+            tick: 0.0,
+            esc_guard: 0.0,
+        }
+    }
+}
+
 pub struct Game {
     pub screen: Screen,
     pub class: Class,
     pub player: Player,
+    pub guest: Option<GuestHero>,
+    pub lan_ui: LanUi,
     pub meta: Meta,
     pub rng: Rng,
     pub enemies: Vec<Enemy>,
@@ -1199,6 +1432,13 @@ pub struct Game {
     /// 0 = puertas abiertas, 1 = puertas selladas por el combate.
     pub door_seal: f32,
     pub door_slam_t: f32,
+    /// Puerta cuya confirmación está abierta (None = sin diálogo).
+    pub door_ask: Option<usize>,
+    /// 0 = hojas cerradas, 1 = hojas retiradas hacia las jambas.
+    pub door_open_t: f32,
+    pub door_open_dir: Option<usize>,
+    /// 0 = Sí, 1 = No.
+    pub door_choice: usize,
     pub mines: Vec<Mine>,
     pub hazards: Vec<Hazard>,
     pub bosses_used: [bool; 12],
@@ -1260,6 +1500,8 @@ impl Game {
             screen: Screen::Menu,
             class: Class::Knight,
             player: Player::new(Class::Knight, &meta),
+            guest: None,
+            lan_ui: LanUi::default(),
             meta,
             rng: Rng::new(seed),
             enemies: Vec::with_capacity(32),
@@ -1337,6 +1579,10 @@ impl Game {
             room_voice: None,
             door_seal: 0.0,
             door_slam_t: 0.0,
+            door_ask: None,
+            door_open_t: 0.0,
+            door_open_dir: None,
+            door_choice: 0,
             mines: Vec::with_capacity(16),
             hazards: Vec::with_capacity(32),
             bosses_used: [false; 12],
@@ -1460,6 +1706,113 @@ impl Game {
         self.bosses_used = [false; 12];
         self.screen = Screen::Playing;
         self.next_floor();
+        self.reset_guest_for_run();
+    }
+
+    /// Registra al invitado que acaba de entrar en la sala de espera o en partida.
+    pub fn set_guest(&mut self, class: u8, name: &str) {
+        let cls = Class::ALL[(class as usize).min(Class::ALL.len() - 1)];
+        let mut g = GuestHero::new(cls, name);
+        let (al, ar, at, ab) = self.arena();
+        g.pos = self.player.pos + vec2(22.0, 8.0);
+        g.pos.x = g.pos.x.clamp(al + 7.0, ar - 7.0);
+        g.pos.y = g.pos.y.clamp(at + 7.0, ab - 7.0);
+        push_out_of_obstacles(&mut g.pos, 6.0, &self.obstacles);
+        // floor_seen = 0 y room_seen = MAX hacen que update_guest sincronice
+        // nivel, estadísticas y posición en cuanto arranque la partida.
+        g.floor_seen = 0;
+        g.room_seen = usize::MAX;
+        self.guest = Some(g);
+    }
+
+    pub fn remove_guest(&mut self) {
+        self.guest = None;
+    }
+
+    /// Recoloca al invitado al empezar (o reiniciar) una partida.
+    pub fn reset_guest_for_run(&mut self) {
+        if let Some(g) = self.guest.as_ref() {
+            let mut ng = GuestHero::new(g.class, &g.name);
+            let (al, ar, at, ab) = self.arena();
+            ng.pos = self.player.pos + vec2(-16.0, 8.0);
+            ng.pos.x = ng.pos.x.clamp(al + 7.0, ar - 7.0);
+            ng.pos.y = ng.pos.y.clamp(at + 7.0, ab - 7.0);
+            push_out_of_obstacles(&mut ng.pos, 6.0, &self.obstacles);
+            ng.floor_seen = self.floor;
+            ng.room_seen = self.room_index;
+            ng.invuln = 1.0;
+            self.guest = Some(ng);
+        }
+    }
+
+    /// Prepara una sala de combate del piso 1 con ambos héroes dentro para
+    /// las demostraciones y la grabación del cooperativo.
+    pub fn lan_demo_setup(&mut self) {
+        self.floor = 0;
+        self.next_floor();
+        if let Some(idx) = self.rooms.iter().position(|r| r.kind == RoomKind::Combat) {
+            self.enter_room(idx, 4);
+            if let Some(r) = self.rooms.get_mut(idx) {
+                r.cleared = false;
+            }
+            self.cleared = false;
+            self.wave = 0;
+            self.wave_timer = 0.0;
+            self.waves = self.waves.max(2);
+            let (al, ar, at, ab) = self.arena();
+            self.player.pos = vec2(240.0, 186.0);
+            self.player.pos.x = self.player.pos.x.clamp(al + 12.0, ar - 12.0);
+            self.player.pos.y = self.player.pos.y.clamp(at + 12.0, ab - 12.0);
+            let mut pp = self.player.pos;
+            push_out_of_obstacles(&mut pp, 6.0, &self.obstacles);
+            self.player.pos = pp;
+            self.player.hp = self.player.max_hp;
+            let fallback_cls = self.class;
+            let mut g = self
+                .guest
+                .take()
+                .unwrap_or_else(|| GuestHero::new(fallback_cls, "Invitado"));
+            g.pos = vec2(276.0, 192.0);
+            g.pos.x = g.pos.x.clamp(al + 9.0, ar - 9.0);
+            g.pos.y = g.pos.y.clamp(at + 9.0, ab - 9.0);
+            push_out_of_obstacles(&mut g.pos, 6.0, &self.obstacles);
+            g.floor_seen = self.floor;
+            g.room_seen = self.room_index;
+            g.hp = g.max_hp;
+            g.downed = false;
+            g.revive_t = 0.0;
+            g.revive_pct = 0.0;
+            g.invuln = 0.5;
+            self.guest = Some(g);
+            self.room_fade = 0.0;
+            self.toasts.clear();
+            // Solo QA: permite arrancar el invitado con poca vida para probar
+            // la caída y la reanimación sin esperar a que le peguen mucho.
+            if let Ok(v) = std::env::var("CRIPTA_GUEST_HP") {
+                if let (Ok(hp), Some(g)) = (v.parse::<f32>(), self.guest.as_mut()) {
+                    g.hp = hp.clamp(0.0, g.max_hp);
+                    g.invuln = 0.0;
+                }
+            }
+        }
+    }
+
+    /// Abre el vestíbulo LAN desde el menú principal.
+    pub fn open_lan(&mut self, sfx: &mut Sfx) {
+        self.screen = Screen::Lan;
+        let n = Class::ALL.len();
+        self.lan_ui.host_class = self.menu_index % n;
+        self.lan_ui.guest_class = (self.menu_index + 1) % n;
+        self.lan_ui.status_host =
+            "Crea una sala o busca partidas en tu red local.".to_owned();
+        self.lan_ui.status_client =
+            "Escribe la IP del anfitrión o pulsa Buscar.".to_owned();
+        self.lan_ui.editing_ip = false;
+        self.lan_ui.rooms.clear();
+        self.lan_ui.action = None;
+        self.lan_ui.esc_guard = 0.25;
+        self.lan_ui.tick = 0.0;
+        sfx.play(SfxKind::Click, 0.35);
     }
 
     pub fn next_floor(&mut self) {
@@ -1869,6 +2222,11 @@ impl Game {
         if idx >= self.rooms.len() {
             return;
         }
+        // La puerta queda cerrada a la espalda y sin diálogo pendiente.
+        self.door_ask = None;
+        self.door_open_t = 0.0;
+        self.door_open_dir = None;
+        self.door_choice = 0;
         let first_visit = !self.rooms[idx].visited;
         self.room_index = idx;
         self.rooms[idx].visited = true;
@@ -2034,6 +2392,196 @@ impl Game {
         }
     }
 
+    /// Sala al otro lado de una puerta de la habitación actual.
+    fn door_target(&self, dir: usize) -> Option<usize> {
+        let room = self.rooms.get(self.room_index)?;
+        let (ngx, ngy) = match dir {
+            0 => (room.gx, room.gy - 1),
+            1 => (room.gx + 1, room.gy),
+            2 => (room.gx, room.gy + 1),
+            _ => (room.gx - 1, room.gy),
+        };
+        self.room_at(ngx, ngy)
+    }
+
+    /// Puerta lo bastante cerca como para enseñar el aviso de E y abrirla.
+    fn nearby_door(&self) -> Option<usize> {
+        let room = self.rooms.get(self.room_index)?;
+        let mut best: Option<(usize, f32)> = None;
+        for dir in 0..4 {
+            if !room.doors[dir] {
+                continue;
+            }
+            let d = self.player.pos.distance(self.door_pos(dir));
+            if d <= 32.0 && best.map(|(_, bd)| d < bd).unwrap_or(true) {
+                best = Some((dir, d));
+            }
+        }
+        best.map(|(d, _)| d)
+    }
+
+    /// Texto de destino para la confirmación: "la sala del guardián", "una
+    /// sala de combate con un cofre", etc.
+    fn door_destination_text(&self, target: usize) -> &'static str {
+        let room = match self.rooms.get(target) {
+            Some(r) => r,
+            None => return "esa habitación",
+        };
+        match room.kind {
+            RoomKind::Start => "la entrada",
+            RoomKind::Combat => {
+                if room.has_chest && !room.chest_opened {
+                    "una sala de combate con un cofre"
+                } else {
+                    "una sala de combate"
+                }
+            }
+            RoomKind::Boss => "la sala del guardián",
+            RoomKind::Shop => "la tienda del mercader",
+            RoomKind::Rest => "la sala de descanso",
+            RoomKind::Treasure => "la cámara del tesoro",
+            RoomKind::Vault => "la bóveda sellada",
+        }
+    }
+
+    /// Animación de las hojas: se retiran mientras el diálogo está abierto y
+    /// vuelven a cerrarse si el jugador dice que no.
+    fn tick_door_open(&mut self, dt: f32) {
+        let target = if self.door_ask.is_some() { 1.0 } else { 0.0 };
+        let speed = if target > self.door_open_t { 6.5 } else { 4.5 };
+        let delta = target - self.door_open_t;
+        if delta.abs() > 0.0001 {
+            self.door_open_t = (self.door_open_t + delta.signum() * speed * dt).clamp(0.0, 1.0);
+        } else {
+            self.door_open_t = target;
+        }
+        if self.door_open_t <= 0.0 && self.door_ask.is_none() {
+            self.door_open_dir = None;
+        }
+    }
+
+    /// Pulsa E junto a una puerta: si se puede abrir, muestra la confirmación
+    /// con el destino; si falta una llave o el combate sigue, avisa.
+    fn try_door_prompt(&mut self, dir: usize, sfx: &mut Sfx) -> bool {
+        if self.door_ask.is_some() {
+            return true;
+        }
+        let room = match self.rooms.get(self.room_index) {
+            Some(r) => r,
+            None => return false,
+        };
+        if !room.doors[dir] || self.player.pos.distance(self.door_pos(dir)) > 32.0 {
+            return false;
+        }
+        if !self.cleared {
+            if self.door_msg_t <= 0.0 {
+                self.toast("Derrota a los enemigos para abrir las puertas", C_RED);
+                self.door_msg_t = 1.6;
+                sfx.play(SfxKind::Lock, 0.32);
+            }
+            return true;
+        }
+        let target = match self.door_target(dir) {
+            Some(t) => t,
+            None => return false,
+        };
+        if self.rooms[target].kind == RoomKind::Vault && !self.rooms[target].vault_open {
+            if self.special_keys == 0 {
+                if self.door_msg_t <= 0.0 {
+                    self.toast("Bóveda sellada: necesitas una llave negra", C_PURPLE);
+                    self.door_msg_t = 1.6;
+                    sfx.play(SfxKind::Lock, 0.34);
+                }
+                return true;
+            }
+        } else if self.rooms[target].locked.iter().any(|&l| l) && self.keys == 0 {
+            if self.door_msg_t <= 0.0 {
+                let msg = if self.rooms[target].kind == RoomKind::Boss {
+                    "Sello del guardián: consigue una llave en un cofre"
+                } else {
+                    "Necesitas una llave para abrir esta puerta"
+                };
+                self.toast(msg, C_RED);
+                self.door_msg_t = 1.6;
+                sfx.play(SfxKind::Lock, 0.32);
+            }
+            return true;
+        }
+        // Las partidas guionizadas de la guía no pueden pulsar Sí/No.
+        if self.demo_input.active {
+            self.try_use_door(dir, sfx);
+            return true;
+        }
+        self.door_choice = 0;
+        self.door_ask = Some(dir);
+        self.door_open_dir = Some(dir);
+        sfx.play(SfxKind::Click, 0.22);
+        true
+    }
+
+    fn close_door_dialog(&mut self, sfx: &mut Sfx) {
+        self.door_ask = None;
+        sfx.play(SfxKind::Click, 0.18);
+    }
+
+    fn confirm_door_dialog(&mut self, sfx: &mut Sfx) {
+        let Some(dir) = self.door_ask else { return };
+        if !self.try_use_door(dir, sfx) {
+            self.door_ask = None;
+            return;
+        }
+        self.door_ask = None;
+        self.door_open_dir = None;
+        self.door_open_t = 0.0;
+    }
+
+    /// Confirmación modal de la puerta. Congela el resto de la partida.
+    fn update_door_dialog(&mut self, dt: f32, sfx: &mut Sfx) {
+        self.time += dt;
+        self.tick_door_open(dt);
+        let m = self.mouse_virtual();
+        if door_yes_rect().contains(m) {
+            self.door_choice = 0;
+        } else if door_no_rect().contains(m) {
+            self.door_choice = 1;
+        }
+        if is_mouse_button_pressed(MouseButton::Left) {
+            if door_yes_rect().contains(m) {
+                self.door_choice = 0;
+                self.confirm_door_dialog(sfx);
+                return;
+            }
+            if door_no_rect().contains(m) {
+                self.close_door_dialog(sfx);
+                return;
+            }
+        }
+        if is_key_pressed(KeyCode::Left) || is_key_pressed(KeyCode::A) {
+            self.door_choice = 0;
+            sfx.play(SfxKind::Click, 0.12);
+        }
+        if is_key_pressed(KeyCode::Right) || is_key_pressed(KeyCode::D) {
+            self.door_choice = 1;
+            sfx.play(SfxKind::Click, 0.12);
+        }
+        if is_key_pressed(KeyCode::N) || is_key_pressed(KeyCode::Escape) {
+            self.close_door_dialog(sfx);
+            return;
+        }
+        if is_key_pressed(KeyCode::Enter)
+            || is_key_pressed(KeyCode::Space)
+            || is_key_pressed(KeyCode::E)
+            || is_key_pressed(KeyCode::Y)
+            || is_key_pressed(KeyCode::S)
+        {
+            if self.door_choice == 0 {
+                self.confirm_door_dialog(sfx);
+            } else {
+                self.close_door_dialog(sfx);
+            }
+        }
+    }
+
     fn try_use_door(&mut self, dir: usize, sfx: &mut Sfx) -> bool {
         let (gx, gy, has_door) = match self.rooms.get(self.room_index) {
             Some(r) => (r.gx, r.gy, r.doors[dir]),
@@ -2043,7 +2591,7 @@ impl Game {
             return false;
         }
         let dpos = self.door_pos(dir);
-        if self.player.pos.distance(dpos) > 15.0 {
+        if self.player.pos.distance(dpos) > 32.0 {
             return false;
         }
         if !self.cleared {
@@ -2950,7 +3498,7 @@ impl Game {
         }
     }
 
-    fn toast(&mut self, text: &str, color: Color) {
+    pub fn toast(&mut self, text: &str, color: Color) {
         if self.toasts.len() >= 4 {
             self.toasts.remove(0);
         }
@@ -3066,6 +3614,8 @@ impl Game {
                             self.floor_arrival_t = 0.30;
                         }
                     }
+                } else if self.door_ask.is_some() {
+                    self.update_door_dialog(dt, sfx);
                 } else if self.map_open {
                     if self.bind_pressed(5)
                         || is_key_pressed(KeyCode::Escape)
@@ -3130,6 +3680,8 @@ impl Game {
             Screen::Inventory => self.update_inventory(sfx),
             Screen::Tickets => self.update_tickets(sfx),
             Screen::Forge => self.update_forge(sfx),
+            Screen::Lan => self.update_lan(dt, sfx),
+            Screen::Guest => {}
             Screen::Stats => {
                 if is_key_pressed(KeyCode::Escape)
                     || is_mouse_button_pressed(MouseButton::Left)
@@ -3560,6 +4112,10 @@ impl Game {
             sfx.play(SfxKind::Click, 0.25);
             return;
         }
+        if is_key_pressed(KeyCode::L) {
+            self.open_lan(sfx);
+            return;
+        }
         let m = self.mouse_virtual();
         for i in 0..Class::ALL.len() {
             let r = menu_class_rect(i);
@@ -3628,12 +4184,159 @@ impl Game {
                 sfx.play(SfxKind::Click, 0.35);
                 return;
             }
+            if menu_action_rect(7).contains(m) {
+                self.open_lan(sfx);
+                return;
+            }
         }
         if is_key_pressed(KeyCode::Enter) || is_key_pressed(KeyCode::Space) {
             let c = Class::ALL[self.menu_index];
             sfx.play(SfxKind::Click, 0.4);
             self.start_run(c);
         }
+    }
+
+    fn update_lan(&mut self, dt: f32, sfx: &mut Sfx) {
+        self.time += dt;
+        self.lan_ui.tick += dt;
+        self.lan_ui.esc_guard = (self.lan_ui.esc_guard - dt).max(0.0);
+        if self.lan_ui.connecting {
+            if is_key_pressed(KeyCode::Escape) && self.lan_ui.esc_guard <= 0.0 {
+                self.lan_ui.connecting = false;
+                self.lan_ui.status_client = "Conexión cancelada".to_owned();
+                self.lan_ui.esc_guard = 0.25;
+                sfx.play(SfxKind::Click, 0.2);
+            }
+            return;
+        }
+        let m = self.mouse_virtual();
+        let click = is_mouse_button_pressed(MouseButton::Left);
+        if self.lan_ui.editing_ip {
+            while let Some(c) = get_char_pressed() {
+                if (c.is_ascii_alphanumeric() || c == '.' || c == ':' || c == '-')
+                    && self.lan_ui.ip.len() < 40
+                {
+                    self.lan_ui.ip.push(c);
+                }
+            }
+            if is_key_pressed(KeyCode::Backspace) {
+                self.lan_ui.ip.pop();
+            }
+            if is_key_pressed(KeyCode::Enter) || is_key_pressed(KeyCode::KpEnter) {
+                self.lan_ui.editing_ip = false;
+                self.try_join(sfx);
+                return;
+            }
+            if is_key_pressed(KeyCode::Escape) {
+                self.lan_ui.editing_ip = false;
+                self.lan_ui.esc_guard = 0.15;
+                sfx.play(SfxKind::Click, 0.15);
+                return;
+            }
+            if click && !lan_ip_rect().contains(m) {
+                self.lan_ui.editing_ip = false;
+            } else {
+                return;
+            }
+        }
+        if click {
+            if lan_host_prev_rect().contains(m) {
+                let n = Class::ALL.len();
+                self.lan_ui.host_class = (self.lan_ui.host_class + n - 1) % n;
+                sfx.play(SfxKind::Click, 0.18);
+            } else if lan_host_next_rect().contains(m) {
+                let n = Class::ALL.len();
+                self.lan_ui.host_class = (self.lan_ui.host_class + 1) % n;
+                sfx.play(SfxKind::Click, 0.18);
+            } else if lan_guest_prev_rect().contains(m) {
+                let n = Class::ALL.len();
+                self.lan_ui.guest_class = (self.lan_ui.guest_class + n - 1) % n;
+                sfx.play(SfxKind::Click, 0.18);
+            } else if lan_guest_next_rect().contains(m) {
+                let n = Class::ALL.len();
+                self.lan_ui.guest_class = (self.lan_ui.guest_class + 1) % n;
+                sfx.play(SfxKind::Click, 0.18);
+            } else if lan_host_toggle_rect().contains(m) {
+                if self.lan_ui.hosting {
+                    self.lan_ui.action = Some(LanAction::CloseHost);
+                } else {
+                    self.lan_ui.action = Some(LanAction::Host);
+                }
+                sfx.play(SfxKind::Click, 0.25);
+            } else if lan_start_rect().contains(m) {
+                if self.lan_ui.hosting && self.lan_ui.host_guest.is_some() {
+                    self.lan_ui.action = Some(LanAction::Start);
+                } else {
+                    self.lan_ui.status_host = if self.lan_ui.hosting {
+                        "Espera a que se una un invitado antes de iniciar.".to_owned()
+                    } else {
+                        "Crea la sala primero para poder iniciar.".to_owned()
+                    };
+                    sfx.play(SfxKind::Lock, 0.25);
+                }
+            } else if lan_ip_rect().contains(m) {
+                if self.lan_ui.hosting {
+                    self.lan_ui.status_client =
+                        "Estás alojando una sala: ciérrala para unirte como invitado."
+                            .to_owned();
+                    sfx.play(SfxKind::Lock, 0.2);
+                } else {
+                    self.lan_ui.editing_ip = true;
+                    sfx.play(SfxKind::Click, 0.15);
+                }
+            } else if lan_search_rect().contains(m) {
+                self.lan_ui.rooms.clear();
+                self.lan_ui.action = Some(LanAction::Discover);
+                sfx.play(SfxKind::Click, 0.25);
+            } else if lan_join_rect().contains(m) {
+                self.try_join(sfx);
+            } else {
+                let mut picked = None;
+                for i in 0..3.min(self.lan_ui.rooms.len()) {
+                    if lan_room_rect(i).contains(m) {
+                        picked = Some(self.lan_ui.rooms[i].addr.to_string());
+                        break;
+                    }
+                }
+                if let Some(ip) = picked {
+                    self.lan_ui.ip = ip;
+                    sfx.play(SfxKind::Click, 0.25);
+                }
+            }
+        }
+        if is_key_pressed(KeyCode::Escape) && self.lan_ui.esc_guard <= 0.0 {
+            if self.lan_ui.hosting {
+                self.lan_ui.action = Some(LanAction::CloseHost);
+            }
+            self.screen = Screen::Menu;
+            self.lan_ui.editing_ip = false;
+            sfx.play(SfxKind::Click, 0.25);
+            return;
+        }
+        if (is_key_pressed(KeyCode::Enter) || is_key_pressed(KeyCode::KpEnter))
+            && self.lan_ui.hosting
+            && self.lan_ui.host_guest.is_some()
+        {
+            self.lan_ui.action = Some(LanAction::Start);
+        }
+    }
+
+    fn try_join(&mut self, sfx: &mut Sfx) {
+        if self.lan_ui.hosting {
+            self.lan_ui.status_client = "Cierra tu sala antes de unirte a otra.".to_owned();
+            sfx.play(SfxKind::Lock, 0.25);
+            return;
+        }
+        let ip = self.lan_ui.ip.trim().to_owned();
+        if ip.is_empty() {
+            self.lan_ui.status_client =
+                "Escribe la IP del anfitrión (o pulsa Buscar).".to_owned();
+            sfx.play(SfxKind::Lock, 0.25);
+            return;
+        }
+        self.lan_ui.status_client = format!("Conectando con {}...", ip);
+        self.lan_ui.action = Some(LanAction::Join);
+        sfx.play(SfxKind::Click, 0.3);
     }
 
     fn update_shop(&mut self, sfx: &mut Sfx) {
@@ -4541,6 +5244,7 @@ impl Game {
             sfx.play(SfxKind::Lock, 0.30);
         }
         self.door_slam_t = (self.door_slam_t - dt).max(0.0);
+        self.tick_door_open(dt);
         sfx.set_floor(self.floor);
         sfx.set_motif(if self.cleared { None } else { self.room_voice });
         self.shake *= 0.86;
@@ -4724,17 +5428,18 @@ impl Game {
         } else {
             self.bind_pressed(7)
         };
-        if interact_pressed
-            && !self.try_open_chest(sfx)
-            && !self.try_take_pact(sfx)
-            && !self.try_pay_debt(sfx)
-        {
-            self.try_claim_echo(sfx);
-        }
-
-        for dir in 0..4 {
-            if self.try_use_door(dir, sfx) {
-                return;
+        if interact_pressed {
+            // Prioridad: cofre, pacto, deuda, eco y, si no hay nada de eso,
+            // la puerta que se tenga al lado.
+            let used = self.try_open_chest(sfx)
+                || self.try_take_pact(sfx)
+                || self.try_pay_debt(sfx)
+                || self.try_claim_echo(sfx);
+            if !used {
+                if let Some(dir) = self.nearby_door() {
+                    self.try_door_prompt(dir, sfx);
+                    return;
+                }
             }
         }
 
@@ -4781,6 +5486,7 @@ impl Game {
             }
         }
 
+        self.update_guest(dt, sfx);
         self.update_skeletons(dt, sfx);
         self.update_ally(dt, sfx);
         self.update_attacks(dt, sfx);
@@ -4818,6 +5524,370 @@ impl Game {
                 self.shake = 10.0;
                 self.end_run(false);
             }
+        }
+    }
+
+    /// Simula al invitado LAN en el anfitrión: movimiento, esquiva, ataque
+    /// automático al enemigo más cercano, pinchos, estado caído y reanimación.
+    fn update_guest(&mut self, dt: f32, sfx: &mut Sfx) {
+        let mut g = match self.guest.take() {
+            Some(g) => g,
+            None => return,
+        };
+        g.attack_t = (g.attack_t - dt).max(0.0);
+        g.dash_cd = (g.dash_cd - dt).max(0.0);
+        g.invuln = (g.invuln - dt).max(0.0);
+        g.hit_flash = (g.hit_flash - dt).max(0.0);
+        g.swing_t = (g.swing_t - dt).max(0.0);
+        g.slow_t = (g.slow_t - dt).max(0.0);
+        g.spike_t = (g.spike_t - dt).max(0.0);
+        g.emote_cd = (g.emote_cd - dt).max(0.0);
+
+        let (al, ar, at, ab) = self.arena();
+        let host_pos = self.player.pos;
+        let host_alive = self.player.hp > 0.0;
+
+        // Cambio de piso: hereda nivel y estadísticas escaladas y aparece al lado.
+        if g.floor_seen != self.floor {
+            g.floor_seen = self.floor;
+            g.level = self.floor.max(1);
+            g.max_hp = g.base_max_hp * (1.0 + 0.12 * self.floor.saturating_sub(1) as f32);
+            g.damage = g.base_damage * (1.0 + 0.20 * self.floor.saturating_sub(1) as f32);
+            g.hp = g.max_hp;
+            g.pos = host_pos + vec2(-16.0, 8.0);
+            g.pos.x = g.pos.x.clamp(al + 7.0, ar - 7.0);
+            g.pos.y = g.pos.y.clamp(at + 7.0, ab - 7.0);
+            push_out_of_obstacles(&mut g.pos, 6.0, &self.obstacles);
+            g.invuln = g.invuln.max(1.0);
+            g.downed = false;
+            g.down_t = 0.0;
+            g.revive_t = 0.0;
+            g.revive_pct = 0.0;
+            g.dash_t = 0.0;
+            g.room_seen = self.room_index;
+        }
+
+        // Cambio de sala: aparece junto al anfitrión; si estaba caído se levanta.
+        if g.room_seen != self.room_index {
+            g.room_seen = self.room_index;
+            g.pos = host_pos + vec2(22.0, 8.0);
+            g.pos.x = g.pos.x.clamp(al + 7.0, ar - 7.0);
+            g.pos.y = g.pos.y.clamp(at + 7.0, ab - 7.0);
+            push_out_of_obstacles(&mut g.pos, 6.0, &self.obstacles);
+            g.invuln = g.invuln.max(1.0);
+            if g.downed {
+                g.downed = false;
+                g.hp = (g.max_hp * 0.35).max(1.0);
+                g.down_t = 0.0;
+                g.revive_t = 0.0;
+                g.revive_pct = 0.0;
+            }
+            g.dash_t = 0.0;
+        }
+
+        // Si llegó a 0 de vida por un golpe anterior, queda caído.
+        if g.hp <= 0.0 && !g.downed {
+            g.downed = true;
+            g.hp = 0.0;
+            g.down_t = 0.0;
+            g.revive_t = 0.0;
+            g.revive_pct = 0.0;
+            g.dash_t = 0.0;
+            burst(&mut self.particles, g.pos, 16, C_RED, 80.0);
+            spawn_ring(&mut self.rings, g.pos, 5.0, 30.0, 0.42, C_RED, 2.0);
+            self.toast(
+                &format!("{} ha caído — acércate para reanimar", g.name),
+                C_RED,
+            );
+            sfx.play(SfxKind::Hurt, 0.35);
+        }
+
+        if !g.downed && g.hp < g.max_hp && g.hp > 0.0 {
+            g.hp = (g.hp + g.regen * dt).min(g.max_hp);
+        }
+
+        if g.downed {
+            g.moving = false;
+            g.down_t += dt;
+            let near = host_alive && g.pos.distance(host_pos) < 36.0;
+            if near {
+                g.revive_t += dt;
+                if g.revive_t >= 2.2 {
+                    g.downed = false;
+                    g.hp = (g.max_hp * 0.45).max(1.0);
+                    g.invuln = 1.4;
+                    g.revive_t = 0.0;
+                    g.revive_pct = 0.0;
+                    g.dash_t = 0.0;
+                    burst(&mut self.particles, g.pos, 18, C_CYAN, 90.0);
+                    spawn_ring(&mut self.rings, g.pos, 6.0, 34.0, 0.42, C_CYAN, 2.2);
+                    self.toast(&format!("{} vuelve a la lucha", g.name), C_CYAN);
+                    sfx.play(SfxKind::Pickup, 0.30);
+                }
+            } else {
+                g.revive_t = 0.0;
+            }
+            g.revive_pct = (g.revive_t / 2.2).clamp(0.0, 1.0);
+        } else {
+            // Esquiva.
+            if g.in_dash && !g.in_dash_prev && g.dash_cd <= 0.0 {
+                let dir = if g.in_dir.length_squared() > 0.01 {
+                    safe_norm(g.in_dir)
+                } else {
+                    safe_norm(g.facing)
+                };
+                g.dash_dir = dir;
+                g.dash_t = 0.14;
+                g.dash_cd = g.dash_cd_max.max(0.35);
+                g.invuln = g.invuln.max(0.22);
+                g.facing = dir;
+                burst(&mut self.particles, g.pos, 8, C_CYAN, 60.0);
+                sfx.play(SfxKind::Dash, 0.22);
+            }
+            if g.dash_t > 0.0 {
+                g.dash_t = (g.dash_t - dt).max(0.0);
+                g.pos += g.dash_dir * 280.0 * dt;
+            } else if g.in_dir.length_squared() > 0.01 {
+                let dir = safe_norm(g.in_dir);
+                let sp = g.speed * if g.slow_t > 0.0 { 0.62 } else { 1.0 };
+                g.pos += dir * sp * dt;
+                g.facing = dir;
+            }
+            g.moving = g.in_dir.length_squared() > 0.01 || g.dash_t > 0.0;
+            g.walk_t += dt
+                * if g.moving {
+                    if g.dash_t > 0.0 {
+                        18.0
+                    } else {
+                        9.5
+                    }
+                } else {
+                    1.6
+                };
+
+            g.pos.x = g.pos.x.clamp(al + 7.0, ar - 7.0);
+            g.pos.y = g.pos.y.clamp(at + 7.0, ab - 7.0);
+            let mut gp = g.pos;
+            push_out_of_obstacles(&mut gp, 6.0, &self.obstacles);
+            g.pos = gp;
+
+            // Pinchos.
+            if g.spike_t <= 0.0 {
+                let gpos = g.pos;
+                let on_spikes = self.obstacles.iter().any(|o| {
+                    o.kind == ObstacleKind::Spikes && gpos.distance(o.pos) < o.radius + 2.0
+                });
+                if on_spikes {
+                    let dmg = 3.0 + self.floor as f32 * 0.9;
+                    let (taken, _) = hurt_guest(
+                        &mut g,
+                        dmg,
+                        &mut self.rng,
+                        &mut self.floaters,
+                        &mut self.particles,
+                        &mut self.shake,
+                        sfx,
+                        gpos,
+                    );
+                    if taken > 0.0 {
+                        spawn_ring(&mut self.rings, gpos, 4.0, 18.0, 0.25, C_RED, 1.6);
+                        g.spike_t = 0.85;
+                    }
+                }
+            }
+
+            // Saludo con el botón de interactuar.
+            if g.in_interact && !g.in_interact_prev && g.emote_cd <= 0.0 {
+                g.emote_cd = 0.6;
+                spawn_ring(&mut self.rings, g.pos, 4.0, 18.0, 0.32, C_CYAN, 1.6);
+                spawn_floater(
+                    &mut self.floaters,
+                    g.pos + vec2(0.0, -54.0),
+                    "¡Hola!",
+                    C_CYAN,
+                    6.0,
+                );
+            }
+
+            // Ataque automático al enemigo vivo más cercano dentro del alcance.
+            if g.attack_t <= 0.0 {
+                let mut target: Option<Vec2> = None;
+                let range = g.range;
+                let mut best = range * range;
+                for e in &self.enemies {
+                    if e.dead || e.spawn_t > 0.0 {
+                        continue;
+                    }
+                    let d = e.pos.distance_squared(g.pos);
+                    if d < best {
+                        best = d;
+                        target = Some(e.pos);
+                    }
+                }
+                if target.is_none() {
+                    let mut best = (range + 8.0) * (range + 8.0);
+                    for p in &self.props {
+                        if p.dead || p.kind == PropKind::Chest {
+                            continue;
+                        }
+                        let d = p.pos.distance_squared(g.pos);
+                        if d < best {
+                            best = d;
+                            target = Some(p.pos);
+                        }
+                    }
+                }
+                if let Some(t) = target {
+                    let to = t - g.pos;
+                    if to.length_squared() > 0.01 {
+                        g.facing = safe_norm(to);
+                    }
+                    self.guest_attack(&mut g, t, sfx);
+                    g.attack_t = 1.0 / g.attack_speed.max(0.1);
+                }
+            }
+
+            // Caído por daño de pinchos en este mismo fotograma.
+            if g.hp <= 0.0 && !g.downed {
+                g.downed = true;
+                g.hp = 0.0;
+                g.down_t = 0.0;
+                g.revive_t = 0.0;
+                g.revive_pct = 0.0;
+                g.dash_t = 0.0;
+                burst(&mut self.particles, g.pos, 16, C_RED, 80.0);
+                spawn_ring(&mut self.rings, g.pos, 5.0, 30.0, 0.42, C_RED, 2.0);
+                self.toast(
+                    &format!("{} ha caído — acércate para reanimar", g.name),
+                    C_RED,
+                );
+                sfx.play(SfxKind::Hurt, 0.35);
+            }
+        }
+
+        g.in_dash_prev = g.in_dash;
+        g.in_interact_prev = g.in_interact;
+        self.guest = Some(g);
+    }
+
+    fn guest_attack(&mut self, g: &mut GuestHero, target: Vec2, sfx: &mut Sfx) {
+        g.swing_t = 0.16;
+        let crit = self.rng.chance(g.crit);
+        let mut dmg = g.damage;
+        if crit {
+            dmg *= g.crit_mult;
+        }
+        let class = g.class;
+        let mut lifesteal = 0.0;
+        let mut hit_any = false;
+
+        if class == Class::Knight || class == Class::Assassin {
+            let range = g.range;
+            let dir = safe_norm(target - g.pos);
+            let gpos = g.pos;
+            for i in 0..self.enemies.len() {
+                let (epos, erad, ehp, emax) = {
+                    let e = &self.enemies[i];
+                    (e.pos, e.radius, e.hp, e.max_hp)
+                };
+                if self.enemies[i].dead {
+                    continue;
+                }
+                let to = epos - gpos;
+                if to.length() <= range + erad && safe_norm(to).dot(dir) > 0.10 {
+                    let mut d = dmg;
+                    if class == Class::Assassin && ehp / emax.max(1.0) < 0.30 {
+                        d *= 1.0 + g.execute;
+                    }
+                    self.enemies[i].hp -= d;
+                    self.enemies[i].hit_flash = 0.12;
+                    lifesteal += d * g.lifesteal;
+                    hit_any = true;
+                    spawn_number(
+                        &mut self.floaters,
+                        epos + vec2(0.0, -12.0),
+                        d.round() as i32,
+                        if crit { C_GOLD } else { C_CYAN },
+                        8.0,
+                    );
+                    burst(&mut self.particles, epos, 4, C_RED, 55.0);
+                    spawn_ring(
+                        &mut self.rings,
+                        epos,
+                        4.0,
+                        if crit { 22.0 } else { 16.0 },
+                        0.22,
+                        if crit { C_GOLD } else { C_CYAN },
+                        1.5,
+                    );
+                }
+            }
+            for i in 0..self.props.len() {
+                if self.props[i].dead || self.props[i].kind == PropKind::Chest {
+                    continue;
+                }
+                let to = self.props[i].pos - gpos;
+                if to.length() <= range + 8.0 && safe_norm(to).dot(dir) > 0.0 {
+                    self.props[i].hp -= dmg;
+                    self.props[i].hit_flash = 0.15;
+                    hit_any = true;
+                }
+            }
+            let base = dir.y.atan2(dir.x);
+            for k in 0..6 {
+                let a = base + (k as f32 - 2.5) * 0.16;
+                spawn_particle(
+                    &mut self.particles,
+                    gpos + vec2(a.cos(), a.sin()) * 14.0,
+                    vec2(a.cos(), a.sin()) * 55.0,
+                    0.16,
+                    2.0,
+                    if crit { C_GOLD } else { C_CYAN },
+                    0.0,
+                    3.0,
+                );
+            }
+            if hit_any {
+                sfx.play(if crit { SfxKind::Crit } else { SfxKind::Hit }, 0.30);
+                self.shake = self.shake.max(1.0);
+            }
+        } else {
+            let dir = safe_norm(target - g.pos);
+            let speed = match class {
+                Class::Archer => 330.0,
+                Class::Mage => 225.0,
+                Class::Necro => 255.0,
+                _ => 280.0,
+            };
+            let color = match class {
+                Class::Archer => C_GREEN,
+                Class::Mage => Color::from_rgba(255, 150, 60, 255),
+                Class::Necro => Color::from_rgba(150, 240, 170, 255),
+                _ => Color::from_rgba(140, 230, 235, 255),
+            };
+            self.projectiles.push(Projectile {
+                pos: g.pos + dir * 10.0,
+                vel: dir * speed,
+                damage: dmg,
+                radius: if class == Class::Mage { 4.2 } else { 2.6 },
+                life: 0.62,
+                friendly: true,
+                color,
+                pierce: 0,
+                crit,
+                aoe: 0.0,
+                slow: 0.0,
+                burn: 0.0,
+                chain: 0,
+                homing: 0.0,
+                hits: [0; 8],
+                hit_count: 0,
+            });
+            sfx.play(SfxKind::Shoot, 0.22);
+        }
+
+        if lifesteal > 0.0 {
+            g.hp = (g.hp + lifesteal).min(g.max_hp);
         }
     }
 
@@ -5886,6 +6956,7 @@ impl Game {
 
     fn update_enemies(&mut self, dt: f32, sfx: &mut Sfx) {
         let player_pos = self.player.pos;
+        let mut guest_hero = self.guest.take();
         let floor = self.floor;
         let dark = if self.modifier == Modifier::Darkness {
             1.2
@@ -5948,7 +7019,20 @@ impl Game {
                 }
             }
 
-            let to = player_pos - enemies[i].pos;
+            // Objetivo: el héroe vivo más cercano de los dos.
+            let mut target_pos = player_pos;
+            let mut target_is_guest = false;
+            if let Some(g) = guest_hero.as_ref() {
+                if !g.downed
+                    && g.hp > 0.0
+                    && g.pos.distance_squared(enemies[i].pos)
+                        < player_pos.distance_squared(enemies[i].pos)
+                {
+                    target_pos = g.pos;
+                    target_is_guest = true;
+                }
+            }
+            let to = target_pos - enemies[i].pos;
             let dist = to.length();
             let n = safe_norm(to);
             let slow = if enemies[i].slow_t > 0.0 { 0.55 } else { 1.0 };
@@ -6026,7 +7110,7 @@ impl Game {
                     if want_jump {
                         enemies[i].jump_wind = 0.52;
                         enemies[i].stuck_t = 0.0;
-                        let mut target = player_pos;
+                        let mut target = target_pos;
                         target.x = target.x.clamp(al + 20.0, ar - 20.0);
                         target.y = target.y.clamp(at + 20.0, ab - 20.0);
                         enemies[i].jump_to = target;
@@ -6051,7 +7135,13 @@ impl Game {
                         move_dir = n * 0.8;
                         contact = dist < enemies[i].radius + 12.0;
                         if dist < 82.0 {
-                            player.slow_t = player.slow_t.max(0.25);
+                            if target_is_guest {
+                                if let Some(g) = guest_hero.as_mut() {
+                                    g.slow_t = g.slow_t.max(0.25);
+                                }
+                            } else {
+                                player.slow_t = player.slow_t.max(0.25);
+                            }
                             if rng.chance(0.12) {
                                 let a = rng.range(0.0, std::f32::consts::TAU);
                                 spawn_particle(
@@ -6266,7 +7356,7 @@ impl Game {
                                 enemies[i].state_t = 0.65;
                                 let a = rng.range(0.0, std::f32::consts::TAU);
                                 let d = rng.range(42.0, 64.0);
-                                let mut p = player_pos + vec2(a.cos(), a.sin()) * d;
+                                let mut p = target_pos + vec2(a.cos(), a.sin()) * d;
                                 p.x = p.x.clamp(al + 10.0, ar - 10.0);
                                 p.y = p.y.clamp(at + 10.0, ab - 10.0);
                                 enemies[i].teleport_to = p;
@@ -6539,7 +7629,13 @@ impl Game {
                         10 => {
                             // Boca del vacío: atrae y luego estalla.
                             if dist > 42.0 {
-                                player.pos += n * 9.0;
+                                if target_is_guest {
+                                    if let Some(g) = guest_hero.as_mut() {
+                                        g.pos += n * 9.0;
+                                    }
+                                } else {
+                                    player.pos += n * 9.0;
+                                }
                             }
                             for k in 0..12 {
                                 let a = k as f32 * std::f32::consts::TAU / 12.0 - t * 0.3;
@@ -6589,43 +7685,56 @@ impl Game {
 
             if !jumping && contact && enemies[i].attack_t <= 0.0 {
                 let dmg = enemies[i].damage;
-                let (taken, blocked) = hurt_player(
-                    player, dmg, rng, floaters, particles, shake, sfx, player_pos,
-                );
-                if taken > 0.0 {
-                    spawn_ring(rings, player_pos, 5.0, 22.0, 0.26, C_RED, 1.8);
-                    if player.retaliate > 0 {
-                        let count = 6 + player.retaliate * 2;
-                        for k in 0..count {
-                            let a = k as f32 * std::f32::consts::TAU / count as f32;
-                            projectiles.push(Projectile {
-                                pos: player_pos,
-                                vel: vec2(a.cos(), a.sin()) * 190.0,
-                                damage: player.damage * 0.6,
-                                radius: 3.0,
-                                life: 0.55,
-                                friendly: true,
-                                color: Color::from_rgba(230, 140, 255, 255),
-                                pierce: 1,
-                                crit: false,
-                                aoe: 0.0,
-                                slow: 0.0,
-                                burn: 0.0,
-                                chain: 0,
-                                homing: 0.0,
-                                hits: [0; 8],
-                                hit_count: 0,
-                            });
+                if target_is_guest {
+                    if let Some(g) = guest_hero.as_mut() {
+                        let (taken, blocked) = hurt_guest(
+                            g, dmg, rng, floaters, particles, shake, sfx, target_pos,
+                        );
+                        if taken > 0.0 {
+                            spawn_ring(rings, target_pos, 5.0, 22.0, 0.26, C_RED, 1.8);
+                        } else if blocked {
+                            spawn_ring(rings, target_pos, 5.0, 26.0, 0.30, C_CYAN, 1.8);
                         }
                     }
-                } else if blocked {
-                    spawn_ring(rings, player_pos, 5.0, 26.0, 0.30, C_CYAN, 1.8);
-                }
-                if taken > 0.0 && player.thorns > 0.0 {
-                    enemies[i].hp -= taken * player.thorns;
-                }
-                if blocked && player.reflect > 0.0 {
-                    enemies[i].hp -= dmg * player.reflect;
+                } else {
+                    let (taken, blocked) = hurt_player(
+                        player, dmg, rng, floaters, particles, shake, sfx, player_pos,
+                    );
+                    if taken > 0.0 {
+                        spawn_ring(rings, player_pos, 5.0, 22.0, 0.26, C_RED, 1.8);
+                        if player.retaliate > 0 {
+                            let count = 6 + player.retaliate * 2;
+                            for k in 0..count {
+                                let a = k as f32 * std::f32::consts::TAU / count as f32;
+                                projectiles.push(Projectile {
+                                    pos: player_pos,
+                                    vel: vec2(a.cos(), a.sin()) * 190.0,
+                                    damage: player.damage * 0.6,
+                                    radius: 3.0,
+                                    life: 0.55,
+                                    friendly: true,
+                                    color: Color::from_rgba(230, 140, 255, 255),
+                                    pierce: 1,
+                                    crit: false,
+                                    aoe: 0.0,
+                                    slow: 0.0,
+                                    burn: 0.0,
+                                    chain: 0,
+                                    homing: 0.0,
+                                    hits: [0; 8],
+                                    hit_count: 0,
+                                });
+                            }
+                        }
+                    } else if blocked {
+                        spawn_ring(rings, player_pos, 5.0, 26.0, 0.30, C_CYAN, 1.8);
+                    }
+                    if taken > 0.0 && player.thorns > 0.0 {
+                        enemies[i].hp -= taken * player.thorns;
+                    }
+                    if blocked && player.reflect > 0.0 {
+                        enemies[i].hp -= dmg * player.reflect;
+                    }
                 }
                 enemies[i].attack_t = enemies[i].attack_cd * 0.8;
                 enemies[i].swing_t = if enemies[i].boss { 0.30 } else { 0.22 };
@@ -6658,9 +7767,17 @@ impl Game {
             enemies[i].last_pos = ep;
             let erad = enemies[i].radius;
             if dist < erad + 7.0 {
-                enemies[i].pos -= n * (erad + 7.0 - dist) * 0.5;
+                if target_is_guest {
+                    if let Some(g) = guest_hero.as_mut() {
+                        g.pos += n * (erad + 7.0 - dist) * 0.5;
+                    }
+                } else {
+                    enemies[i].pos -= n * (erad + 7.0 - dist) * 0.5;
+                }
             }
         }
+
+        self.guest = guest_hero;
 
         for i in 0..enemies.len() {
             for j in (i + 1)..enemies.len() {
@@ -6693,6 +7810,8 @@ impl Game {
     }
 
     fn update_projectiles(&mut self, dt: f32, sfx: &mut Sfx) {
+        let (al, ar, at, ab) = self.arena();
+        let mut guest_hero = self.guest.take();
         let enemies = &mut self.enemies;
         let projectiles = &mut self.projectiles;
         let props = &mut self.props;
@@ -6710,7 +7829,17 @@ impl Game {
             }
             if !projectiles[pi].friendly && projectiles[pi].homing > 0.0 {
                 let vel = projectiles[pi].vel;
-                let want = safe_norm(player.pos - projectiles[pi].pos) * vel.length();
+                let mut tp = player.pos;
+                if let Some(g) = guest_hero.as_ref() {
+                    if !g.downed
+                        && g.hp > 0.0
+                        && g.pos.distance_squared(projectiles[pi].pos)
+                            < player.pos.distance_squared(projectiles[pi].pos)
+                    {
+                        tp = g.pos;
+                    }
+                }
+                let want = safe_norm(tp - projectiles[pi].pos) * vel.length();
                 let k = (projectiles[pi].homing * dt).min(1.0);
                 projectiles[pi].vel = vel + (want - vel) * k;
             }
@@ -6719,12 +7848,23 @@ impl Game {
             projectiles[pi].life -= dt;
             let ppos = projectiles[pi].pos;
 
+            // La pared del mapa también detiene los proyectiles: se rompen
+            // contra el borde de la cámara en vez de atravesarla.
+            if ppos.x < al || ppos.x > ar || ppos.y < at || ppos.y > ab {
+                projectiles[pi].life = 0.0;
+                let pcol = projectiles[pi].color;
+                shatter_projectile(particles, rings, ppos, pcol, pvel, false);
+                continue;
+            }
+
             if obstacles
                 .iter()
                 .any(|o| ppos.distance(o.pos) < projectiles[pi].radius + o.radius)
             {
                 projectiles[pi].life = 0.0;
-                burst(particles, ppos, 4, projectiles[pi].color, 35.0);
+                let pcol = projectiles[pi].color;
+                shatter_projectile(particles, rings, ppos, pcol, pvel, false);
+                burst(particles, ppos, 4, pcol, 35.0);
                 continue;
             }
 
@@ -6740,6 +7880,7 @@ impl Game {
                 let pburn = projectiles[pi].burn;
                 let pchain = projectiles[pi].chain;
                 let pcrit = projectiles[pi].crit;
+                let pcol = projectiles[pi].color;
                 let mut hit_something = false;
 
                 for ei in 0..enemies.len() {
@@ -6855,6 +7996,7 @@ impl Game {
                         pierce -= 1;
                     } else {
                         life = 0.0;
+                        shatter_projectile(particles, rings, ppos, pcol, pvel, pcrit);
                         break;
                     }
                 }
@@ -6868,6 +8010,7 @@ impl Game {
                             prop.hp -= pdmg;
                             prop.hit_flash = 0.15;
                             life = 0.0;
+                            shatter_projectile(particles, rings, ppos, pcol, pvel, false);
                             burst(
                                 particles,
                                 prop.pos,
@@ -6902,8 +8045,35 @@ impl Game {
                 let pslow = projectiles[pi].slow;
                 let paoe = projectiles[pi].aoe;
                 let pcol = projectiles[pi].color;
-                if player.pos.distance(ppos) < pr + 7.0 {
+                let host_d = player.pos.distance(ppos);
+                let guest_d = guest_hero
+                    .as_ref()
+                    .filter(|g| !g.downed && g.hp > 0.0)
+                    .map(|g| g.pos.distance(ppos))
+                    .unwrap_or(f32::MAX);
+                let hit_guest = guest_d < pr + 7.0 && guest_d <= host_d;
+                let mut impact = false;
+                if hit_guest {
+                    if let Some(g) = guest_hero.as_mut() {
+                        projectiles[pi].life = 0.0;
+                        shatter_projectile(
+                            particles,
+                            rings,
+                            ppos,
+                            pcol,
+                            projectiles[pi].vel,
+                            false,
+                        );
+                        let (taken, _) =
+                            hurt_guest(g, dmg, rng, floaters, particles, shake, sfx, ppos);
+                        if taken > 0.0 && pslow > 0.0 {
+                            g.slow_t = g.slow_t.max(pslow);
+                        }
+                        impact = true;
+                    }
+                } else if host_d < pr + 7.0 {
                     projectiles[pi].life = 0.0;
+                    shatter_projectile(particles, rings, ppos, pcol, projectiles[pi].vel, false);
                     let (taken, _) =
                         hurt_player(player, dmg, rng, floaters, particles, shake, sfx, ppos);
                     if taken > 0.0 && player.retaliate > 0 {
@@ -6933,6 +8103,9 @@ impl Game {
                     if pslow > 0.0 {
                         player.slow_t = player.slow_t.max(pslow);
                     }
+                    impact = true;
+                }
+                if impact {
                     if paoe > 0.0 {
                         spawn_ring(rings, ppos, pr, paoe, 0.34, pcol, 2.2);
                         burst(particles, ppos, 12, pcol, 90.0);
@@ -6943,6 +8116,7 @@ impl Game {
                 }
             }
         }
+        self.guest = guest_hero;
         projectiles.retain(|p| p.life > 0.0);
     }
 
@@ -6980,7 +8154,7 @@ impl Game {
                     PropKind::Urn => Color::from_rgba(150, 100, 200, 255),
                     PropKind::Statue => Color::from_rgba(190, 195, 205, 255),
                 };
-                burst(&mut self.particles, pos, 12, color, 80.0);
+                debris_burst(&mut self.particles, &mut self.rings, pos, color);
                 self.shake = self.shake.max(1.5);
                 sfx.play(SfxKind::Break, 0.28);
                 let greed = if self.modifier == Modifier::Greed {
@@ -7452,7 +8626,10 @@ impl Game {
     }
 
     pub fn draw_world(&self, s: &Sprites) {
-        if self.screen == Screen::Menu {
+        if self.screen == Screen::Menu
+            || self.screen == Screen::Lan
+            || self.screen == Screen::Guest
+        {
             draw_texture(&s.bg, 0.0, 0.0, C_WHITE);
             return;
         }
@@ -8211,6 +9388,113 @@ impl Game {
             }
         }
 
+        // Invitado LAN: sólo lo dibuja el anfitrión (la vista del cliente llega
+        // por red como imagen completa).
+        if let Some(g) = &self.guest {
+            if self.screen != Screen::Dead && self.screen != Screen::Victory {
+                if g.downed {
+                    // Caído: silueta gris, anillo rojo y barra de reanimación.
+                    let sway = (self.time * 2.2).sin() * 1.4;
+                    let pulse = 0.55 + 0.25 * (self.time * 4.0).sin();
+                    draw_circle_lines(
+                        g.pos.x,
+                        g.pos.y + 2.0,
+                        13.0,
+                        1.4,
+                        with_alpha(C_RED, pulse),
+                    );
+                    sprites::draw_shadow(g.pos, 13.0, 14.0);
+                    draw_circle(g.pos.x, g.pos.y + 8.0, 9.0, Color::from_rgba(70, 66, 82, 200));
+                    figures::draw_hero(
+                        g.pos + vec2(sway, 8.0),
+                        g.class,
+                        g.facing,
+                        g.walk_t,
+                        false,
+                        0.0,
+                        0.0,
+                        Color::new(0.55, 0.55, 0.62, 1.0),
+                        0,
+                        0,
+                        self.time,
+                        1.0,
+                    );
+                    let w = 34.0;
+                    let x = g.pos.x - w * 0.5;
+                    let y = g.pos.y - 24.0;
+                    draw_rectangle(
+                        x - 0.5,
+                        y - 0.5,
+                        w + 1.0,
+                        4.5,
+                        Color::new(0.03, 0.025, 0.05, 0.92),
+                    );
+                    draw_rectangle(
+                        x,
+                        y,
+                        w * g.revive_pct.clamp(0.0, 1.0),
+                        3.5,
+                        C_CYAN,
+                    );
+                } else {
+                    sprites::draw_shadow(g.pos, 14.0, 16.0);
+                    draw_circle(g.pos.x, g.pos.y + 8.0, 8.0, with_alpha(C_CYAN, 0.18));
+                    draw_circle_lines(
+                        g.pos.x,
+                        g.pos.y + 8.0,
+                        10.5,
+                        1.0,
+                        with_alpha(C_CYAN, 0.45),
+                    );
+                    let lean = g.walk_t.cos() * if g.moving { 1.2 } else { 0.25 };
+                    let punch = ((g.swing_t / 0.16).clamp(0.0, 1.0) * std::f32::consts::PI).sin();
+                    let lunge = if matches!(g.class, Class::Knight | Class::Assassin) {
+                        punch * 2.4
+                    } else {
+                        -punch * 1.5
+                    };
+                    let feet = g.pos
+                        + vec2(
+                            lean * g.facing.x + g.facing.x * lunge,
+                            g.facing.y * lunge + 8.0,
+                        );
+                    figures::draw_hero(
+                        feet,
+                        g.class,
+                        g.facing,
+                        g.walk_t,
+                        g.moving,
+                        g.swing_t,
+                        g.hit_flash,
+                        C_WHITE,
+                        0,
+                        0,
+                        self.time,
+                        1.35,
+                    );
+                    // Barra de vida sobre la cabeza.
+                    let w = 24.0;
+                    let x = g.pos.x - w * 0.5;
+                    let y = g.pos.y - 38.0;
+                    draw_rectangle(
+                        x - 0.5,
+                        y - 0.5,
+                        w + 1.0,
+                        3.5,
+                        Color::new(0.03, 0.025, 0.05, 0.90),
+                    );
+                    let frac = (g.hp / g.max_hp.max(1.0)).clamp(0.0, 1.0);
+                    draw_rectangle(
+                        x,
+                        y,
+                        w * frac,
+                        2.5,
+                        if frac < 0.35 { C_RED } else { C_CYAN },
+                    );
+                }
+            }
+        }
+
         for p in &self.projectiles {
             let dir = safe_norm(p.vel);
             if p.friendly {
@@ -8382,23 +9666,35 @@ impl Game {
         let (l, r, t, b) = self.arena();
         let cx = (l + r) * 0.5;
         let cy = (t + b) * 0.5;
-        let stone = Color::from_rgba(42, 40, 58, 255);
-        let dark = Color::new(0.012, 0.010, 0.020, 0.98);
+        let near = self.nearby_door();
+        let sealed = self.door_seal > 0.55
+            && !self.cleared
+            && matches!(self.current_kind(), RoomKind::Combat | RoomKind::Boss);
         for dir in 0..4 {
             if !room.doors[dir] {
                 continue;
             }
-            let locked = room.locked[dir];
-            let closed = !self.cleared;
-            let horizontal = dir == 0 || dir == 2;
             let p = match dir {
                 0 => vec2(cx, t),
                 1 => vec2(r, cy),
                 2 => vec2(cx, b),
                 _ => vec2(l, cy),
             };
-            let half = 20.0;
-            // Destino de la puerta: se muestra con un emblema, sin texto.
+            let horizontal = dir == 0 || dir == 2;
+            let open_amt = if self.door_open_dir == Some(dir) {
+                self.door_open_t.clamp(0.0, 1.0)
+            } else {
+                0.0
+            };
+            // Las hojas viven cerradas y solo se retiran al confirmar la
+            // entrada; el combate las vuelve a cerrar de golpe.
+            let shut = (1.0 - open_amt).max(self.door_seal).clamp(0.0, 1.0);
+            let slam = self.door_slam_t.clamp(0.0, 0.30);
+            let jolt = if slam > 0.0 {
+                (slam * 52.0).sin() * slam * 5.0
+            } else {
+                0.0
+            };
             let (ddx, ddy) = match dir {
                 0 => (0, -1),
                 1 => (1, 0),
@@ -8408,210 +9704,19 @@ impl Game {
             let target_kind = self
                 .room_at(room.gx + ddx, room.gy + ddy)
                 .map(|i| self.rooms[i].kind);
-
-            // Paso oscuro y jambas de piedra.
-            if horizontal {
-                draw_rectangle(p.x - half, p.y - 6.0, half * 2.0, 12.0, dark);
-                draw_rectangle(p.x - half - 3.0, p.y - 7.0, 3.0, 14.0, stone);
-                draw_rectangle(p.x + half, p.y - 7.0, 3.0, 14.0, stone);
-                draw_rectangle(p.x - half - 3.0, p.y - 7.0, half * 2.0 + 6.0, 2.0, stone);
-                draw_line(
-                    p.x - half,
-                    p.y - 5.0,
-                    p.x - half,
-                    p.y + 5.0,
-                    0.6,
-                    with_alpha(C_GOLD, 0.30),
-                );
-                draw_line(
-                    p.x + half,
-                    p.y - 5.0,
-                    p.x + half,
-                    p.y + 5.0,
-                    0.6,
-                    with_alpha(C_GOLD, 0.30),
-                );
-            } else {
-                draw_rectangle(p.x - 6.0, p.y - half, 12.0, half * 2.0, dark);
-                draw_rectangle(p.x - 7.0, p.y - half - 3.0, 14.0, 3.0, stone);
-                draw_rectangle(p.x - 7.0, p.y + half, 14.0, 3.0, stone);
-                draw_rectangle(p.x - 7.0, p.y - half - 3.0, 2.0, half * 2.0 + 6.0, stone);
-                draw_line(
-                    p.x - 5.0,
-                    p.y - half,
-                    p.x + 5.0,
-                    p.y - half,
-                    0.6,
-                    with_alpha(C_GOLD, 0.30),
-                );
-                draw_line(
-                    p.x - 5.0,
-                    p.y + half,
-                    p.x + 5.0,
-                    p.y + half,
-                    0.6,
-                    with_alpha(C_GOLD, 0.30),
-                );
-            }
-
-            // Puertas de piedra con dos hojas deslizantes. Se cierran de golpe
-            // al empezar el combate y se abren al limpiar la sala.
-            let seal = self.door_seal.clamp(0.0, 1.0);
-            let slam = self.door_slam_t.clamp(0.0, 0.30);
-            let jolt = if slam > 0.0 {
-                (slam * 52.0).sin() * slam * 5.0
-            } else {
-                0.0
-            };
-            let frame = Color::from_rgba(88, 79, 108, 255);
-            let frame_hi = Color::from_rgba(138, 124, 162, 255);
-            let leaf = Color::from_rgba(72, 62, 88, 255);
-            let leaf_hi = Color::from_rgba(114, 100, 136, 255);
-            let band = Color::from_rgba(170, 140, 92, 255);
-            let seam = if locked {
-                C_GOLD
-            } else if closed {
-                C_RED
-            } else {
-                C_CYAN
-            };
-            if horizontal {
-                // Marco y hojas que entran desde las jambas.
-                draw_rectangle(p.x - half - 3.0, p.y - 8.0, 3.0, 16.0, frame);
-                draw_rectangle(p.x + half, p.y - 8.0, 3.0, 16.0, frame);
-                draw_rectangle(p.x - half - 3.0, p.y - 8.0, half * 2.0 + 6.0, 2.0, frame_hi);
-                let w = half * seal;
-                if w > 0.5 {
-                    draw_rectangle(p.x - half + jolt, p.y - 6.0, w, 12.0, leaf);
-                    draw_rectangle(p.x - half + jolt, p.y - 6.0, w, 2.0, leaf_hi);
-                    draw_line(
-                        p.x - half + w * 0.5 + jolt,
-                        p.y - 6.0,
-                        p.x - half + w * 0.5 + jolt,
-                        p.y + 6.0,
-                        1.0,
-                        band,
-                    );
-                    draw_rectangle(p.x - half + jolt, p.y + 4.0, w, 2.0, band);
-                    draw_rectangle(p.x + half - w - jolt, p.y - 6.0, w, 12.0, leaf);
-                    draw_rectangle(p.x + half - w - jolt, p.y - 6.0, w, 2.0, leaf_hi);
-                    draw_line(
-                        p.x + half - w * 0.5 - jolt,
-                        p.y - 6.0,
-                        p.x + half - w * 0.5 - jolt,
-                        p.y + 6.0,
-                        1.0,
-                        band,
-                    );
-                    draw_rectangle(p.x + half - w - jolt, p.y + 4.0, w, 2.0, band);
-                }
-                if seal > 0.80 {
-                    let a = ((seal - 0.80) / 0.20).clamp(0.0, 1.0);
-                    draw_line(
-                        p.x,
-                        p.y - 6.0,
-                        p.x,
-                        p.y + 6.0,
-                        1.0,
-                        with_alpha(seam, 0.8 * a),
-                    );
-                }
-            } else {
-                draw_rectangle(p.x - 8.0, p.y - half - 3.0, 16.0, 3.0, frame);
-                draw_rectangle(p.x - 8.0, p.y + half, 16.0, 3.0, frame);
-                draw_rectangle(p.x - 8.0, p.y - half - 3.0, 2.0, half * 2.0 + 6.0, frame_hi);
-                let h = half * seal;
-                if h > 0.5 {
-                    draw_rectangle(p.x - 6.0, p.y - half + jolt, 12.0, h, leaf);
-                    draw_rectangle(p.x - 6.0, p.y - half + jolt, 2.0, h, leaf_hi);
-                    draw_line(
-                        p.x - 6.0,
-                        p.y - half + h * 0.5 + jolt,
-                        p.x + 6.0,
-                        p.y - half + h * 0.5 + jolt,
-                        1.0,
-                        band,
-                    );
-                    draw_rectangle(p.x + 4.0, p.y - half + jolt, 2.0, h, band);
-                    draw_rectangle(p.x - 6.0, p.y + half - h - jolt, 12.0, h, leaf);
-                    draw_rectangle(p.x - 6.0, p.y + half - h - jolt, 2.0, h, leaf_hi);
-                    draw_line(
-                        p.x - 6.0,
-                        p.y + half - h * 0.5 - jolt,
-                        p.x + 6.0,
-                        p.y + half - h * 0.5 - jolt,
-                        1.0,
-                        band,
-                    );
-                    draw_rectangle(p.x + 4.0, p.y + half - h - jolt, 2.0, h, band);
-                }
-                if seal > 0.80 {
-                    let a = ((seal - 0.80) / 0.20).clamp(0.0, 1.0);
-                    draw_line(
-                        p.x - 6.0,
-                        p.y,
-                        p.x + 6.0,
-                        p.y,
-                        1.0,
-                        with_alpha(seam, 0.8 * a),
-                    );
-                }
-            }
-
-            // Marcador de estado: candado dorado si falta una llave, runa roja
-            // si el combate sella la puerta, flecha cian si el paso está libre.
-            let pulse = 0.85 + (self.time * 3.0 + dir as f32).sin() * 0.15;
-            if locked {
-                let bob = (self.time * 2.4 + dir as f32).sin() * 0.8;
-                let y = p.y - 10.0 + bob;
-                draw_circle(p.x, y, 8.0 * pulse, with_alpha(C_GOLD, 0.10));
-                // Arco y cuerpo del candado.
-                draw_circle_lines(p.x, y - 2.2, 2.6, 1.0, with_alpha(C_GOLD, 0.90));
-                draw_rectangle(
-                    p.x - 1.1,
-                    y - 0.8,
-                    2.2,
-                    1.6,
-                    Color::from_rgba(20, 15, 8, 255),
-                );
-                draw_rectangle(p.x - 3.2, y, 6.4, 5.2, C_GOLD);
-                draw_rectangle(
-                    p.x - 2.4,
-                    y + 0.8,
-                    4.8,
-                    3.6,
-                    Color::from_rgba(70, 48, 12, 255),
-                );
-                draw_circle(p.x, y + 2.2, 1.1, C_GOLD);
-                draw_rectangle(p.x - 0.4, y + 2.2, 0.8, 2.1, C_GOLD);
-            } else if closed {
-                draw_circle(p.x, p.y, 7.5, with_alpha(C_RED, 0.10));
-                draw_circle_lines(p.x, p.y, 6.2, 1.0, with_alpha(C_RED, 0.80));
-                for k in 0..6 {
-                    let a = k as f32 * std::f32::consts::TAU / 6.0 + self.time * 0.6;
-                    draw_circle(
-                        p.x + a.cos() * 6.2,
-                        p.y + a.sin() * 6.2,
-                        0.7,
-                        with_alpha(C_RED, 0.85),
-                    );
-                }
-            } else {
-                draw_circle(p.x, p.y, 6.0 * pulse, with_alpha(C_CYAN, 0.10));
-                draw_circle_lines(p.x, p.y, 4.8, 0.8, with_alpha(C_CYAN, 0.50));
-                // Flecha de paso hacia el interior.
-                let tip = if dir == 0 {
-                    vec2(p.x, p.y + 2.0)
-                } else if dir == 2 {
-                    vec2(p.x, p.y - 2.0)
-                } else if dir == 1 {
-                    vec2(p.x - 2.0, p.y)
-                } else {
-                    vec2(p.x + 2.0, p.y)
-                };
-                draw_line(p.x, p.y, tip.x, tip.y, 1.0, with_alpha(C_CYAN, 0.75));
-            }
-
+            draw_wood_door(
+                p,
+                horizontal,
+                shut,
+                open_amt,
+                room.locked[dir],
+                sealed,
+                target_kind,
+                self.time,
+                dir,
+                jolt,
+                near == Some(dir),
+            );
             // Emblema del destino sobre la pared, junto a la puerta.
             if let Some(tk) = target_kind {
                 let off = if horizontal {
@@ -8650,16 +9755,16 @@ impl Game {
         art::draw_wall_torch(r - 24.0, torch_y, self.time, 2.3, 1.15, &s.glow_white);
 
         // Medallones, estandartes y estantes según el alto del muro norte.
-        let wall_room = (t - 35.0).max(0.0);
+        let wall_room = (t - art::WALL_TOP).max(0.0);
         if wall_room >= 12.0 {
-            let my = (t - 35.0) * 0.5 + 35.0;
+            let my = wall_room * 0.5 + art::WALL_TOP;
             art::draw_medallion(l + w * 0.30, my, seed.wrapping_add(3), self.time);
             art::draw_medallion(l + w * 0.70, my, seed.wrapping_add(5), self.time);
         }
         if wall_room >= 8.0 && kind != RoomKind::Boss {
             let len = (wall_room * 0.55).clamp(10.0, 24.0);
-            art::draw_banner(l + w * 0.20, 36.0, len, accent, self.time);
-            art::draw_banner(l + w * 0.80, 36.0, len, accent, self.time);
+            art::draw_banner(l + w * 0.20, art::WALL_TOP + 1.0, len, accent, self.time);
+            art::draw_banner(l + w * 0.80, art::WALL_TOP + 1.0, len, accent, self.time);
         }
         // Santuario central: solo si no hay puerta norte que lo tape. Se
         // solapa un poco con el suelo para que el portal tenga presencia.
@@ -8669,12 +9774,12 @@ impl Game {
                 &s.glow_white,
                 l + w * 0.5,
                 base,
-                (base - 36.0).clamp(26.0, 52.0),
+                (base - (art::WALL_TOP + 2.0)).clamp(26.0, 52.0),
                 self.time,
                 accent,
             );
-            art::draw_chain(l + w * 0.34, 36.0, (wall_room - 8.0).max(0.0));
-            art::draw_chain(l + w * 0.66, 36.0, (wall_room - 8.0).max(0.0));
+            art::draw_chain(l + w * 0.34, art::WALL_TOP + 1.0, (wall_room - 8.0).max(0.0));
+            art::draw_chain(l + w * 0.66, art::WALL_TOP + 1.0, (wall_room - 8.0).max(0.0));
         }
         if w > 240.0 {
             let sy = t + 16.0;
@@ -9261,6 +10366,8 @@ impl Game {
         if self.screen != Screen::Menu
             && self.screen != Screen::Dead
             && self.screen != Screen::Victory
+            && self.screen != Screen::Lan
+            && self.screen != Screen::Guest
             && self.boss_intro_t <= 0.0
         {
             // El rótulo del héroe se oculta cuando taparía el cofre o el
@@ -9284,6 +10391,35 @@ impl Game {
                     Color::from_rgba(242, 238, 252, 225),
                     true,
                 );
+            }
+            if let Some(g) = &self.guest {
+                let gn = &g.name;
+                let gnw = ui.measure(gn, 4.5, true);
+                let gy = if g.downed { g.pos.y - 30.0 } else { g.pos.y - 43.0 };
+                ui.text_shadow_world(
+                    gn,
+                    g.pos.x - gnw * 0.5,
+                    gy,
+                    4.5,
+                    C_CYAN,
+                    true,
+                );
+                if g.downed {
+                    let hint = if !g.revive_pct.is_finite() || g.revive_t <= 0.0 {
+                        "¡Acércate para reanimar!"
+                    } else {
+                        "Reanimando..."
+                    };
+                    let hw = ui.measure(hint, 4.6, true);
+                    ui.text_shadow_world(
+                        hint,
+                        g.pos.x - hw * 0.5,
+                        gy - 8.0,
+                        4.6,
+                        if g.revive_t > 0.0 { C_CYAN } else { C_RED },
+                        true,
+                    );
+                }
             }
         }
         for f in &self.floaters {
@@ -9350,6 +10486,67 @@ impl Game {
                             4.6,
                             with_alpha(pact.color(), 0.88),
                             true,
+                        );
+                    }
+                }
+            }
+            // Puerta al alcance: aviso con el destino antes de confirmar.
+            if self.door_ask.is_none() {
+                if let Some(dir) = self.nearby_door() {
+                    let room = &self.rooms[self.room_index];
+                    let p = match dir {
+                        0 => vec2(cx, t),
+                        1 => vec2(r, cy),
+                        2 => vec2(cx, b),
+                        _ => vec2(l, cy),
+                    };
+                    let target = self.door_target(dir);
+                    let vault_blocked = target
+                        .map(|i| {
+                            self.rooms[i].kind == RoomKind::Vault
+                                && !self.rooms[i].vault_open
+                                && self.special_keys == 0
+                        })
+                        .unwrap_or(false);
+                    let key_blocked = room.locked[dir] && self.keys == 0;
+                    let (text, col) = if !self.cleared {
+                        ("E  Puerta sellada", C_RED)
+                    } else if vault_blocked {
+                        ("E  Bóveda sellada", C_PURPLE)
+                    } else if key_blocked {
+                        ("E  Puerta cerrada", C_GOLD)
+                    } else {
+                        ("E  Abrir puerta", C_CYAN)
+                    };
+                    // El aviso se aparta del héroe: en las puertas norte y sur
+                    // se va a un lado y en las laterales sube o baja. El
+                    // jugador se coloca justo delante de la hoja, así que
+                    // centrado siempre le caería encima.
+                    let (tx, ty) = if dir == 0 || dir == 2 {
+                        let base = if dir == 0 { p.y + 24.0 } else { p.y - 27.0 };
+                        let side = if self.player.pos.x <= cx { 1.0 } else { -1.0 };
+                        ((p.x + side * 66.0).clamp(72.0, 408.0), base)
+                    } else {
+                        let base = if self.player.pos.y > cy {
+                            p.y - 42.0
+                        } else {
+                            p.y + 34.0
+                        };
+                        (p.x.clamp(72.0, 408.0), base)
+                    };
+                    let bob = (self.time * 2.6).sin() * 0.8;
+                    let w = ui.measure(text, 6.0, true);
+                    ui.text_shadow_world(text, tx - w * 0.5, ty + bob, 6.0, col, true);
+                    if let (Some(tk), Some(ti)) = (target.map(|i| self.rooms[i].kind), target) {
+                        let dtext = format!("Hacia {}", self.door_destination_text(ti));
+                        let dw = ui.measure(&dtext, 4.4, false);
+                        ui.text_shadow_world(
+                            &dtext,
+                            tx - dw * 0.5,
+                            ty + 7.5 + bob,
+                            4.4,
+                            with_alpha(tk.color(), 0.92),
+                            false,
                         );
                     }
                 }
@@ -9452,6 +10649,9 @@ impl Game {
                 if self.floor_transition_t > 0.0 || self.floor_arrival_t > 0.0 {
                     self.draw_floor_transition(ui);
                 }
+                if self.door_ask.is_some() {
+                    self.draw_door_dialog(ui);
+                }
             }
             Screen::LevelUp => self.draw_levelup(ui),
             Screen::Paused => self.draw_pause(ui),
@@ -9466,6 +10666,8 @@ impl Game {
             Screen::Inventory => self.draw_inventory(ui),
             Screen::Tickets => self.draw_tickets(ui),
             Screen::Forge => self.draw_forge(s, ui),
+            Screen::Lan => self.draw_lan(s, ui),
+            Screen::Guest => {}
         }
         self.draw_toasts(ui);
         if self.dev_mode {
@@ -9479,14 +10681,14 @@ impl Game {
         let bone = art::BONE1;
 
         // ===== Barra superior: piso, sala, dificultad y experiencia =====
-        ui.rect(0.0, 0.0, VW, 34.0, panel);
-        ui.rect(0.0, 33.0, VW, 1.0, art::alpha(art::GOLD2, 0.80));
-        ui.rect(0.0, 34.0, VW, 1.0, Color::new(0.0, 0.0, 0.0, 0.60));
+        ui.rect(0.0, 0.0, VW, HUD_TOP, panel);
+        ui.rect(0.0, HUD_TOP - 1.0, VW, 1.0, art::alpha(art::GOLD2, 0.80));
+        ui.rect(0.0, HUD_TOP, VW, 1.0, Color::new(0.0, 0.0, 0.0, 0.60));
         // Escuadras doradas en las esquinas superiores.
         for (cx, left) in [(5.0f32, true), (475.0, false)] {
             let x = if left { cx } else { cx - 8.0 };
-            ui.rect(x, 4.0, 8.0, 1.0, gold_hi);
-            ui.rect(if left { cx } else { cx - 1.0 }, 4.0, 1.0, 7.0, gold_hi);
+            ui.rect(x, 3.0, 8.0, 1.0, gold_hi);
+            ui.rect(if left { cx } else { cx - 1.0 }, 3.0, 1.0, 6.0, gold_hi);
         }
 
         let room_label = match self.rooms.get(self.room_index) {
@@ -9495,19 +10697,19 @@ impl Game {
         };
         let room_upper = room_label.to_uppercase();
         let rw = ui.measure(&room_upper, 8.0, true);
-        ui.text_shadow(&room_upper, 240.0 - rw * 0.5, 12.5, 8.0, gold_hi, true);
+        ui.text_shadow(&room_upper, 240.0 - rw * 0.5, 10.5, 8.0, gold_hi, true);
         if self.current_kind() == RoomKind::Combat || self.current_kind() == RoomKind::Boss {
             let wave = format!("OLEADA {}/{}", self.wave.max(1), self.waves.max(1));
             let ww = ui.measure(&wave, 5.2, true);
-            ui.text(&wave, 240.0 - ww * 0.5, 24.0, 5.2, bone);
+            ui.text(&wave, 240.0 - ww * 0.5, 21.0, 5.2, bone);
         } else if self.modifier != Modifier::None {
             let m = self.modifier_name().to_uppercase();
             let mw = ui.measure(&m, 5.2, true);
-            ui.text(&m, 240.0 - mw * 0.5, 24.0, 5.2, self.modifier_color());
+            ui.text(&m, 240.0 - mw * 0.5, 21.0, 5.2, self.modifier_color());
         }
 
-        ui.text_shadow(&format!("PISO {}", self.floor), 16.0, 12.5, 8.0, gold_hi, true);
-        ui.text(&format!("NV. {}", self.player.level), 16.0, 24.0, 5.2, bone);
+        ui.text_shadow(&format!("PISO {}", self.floor), 16.0, 10.5, 8.0, gold_hi, true);
+        ui.text(&format!("NV. {}", self.player.level), 16.0, 21.0, 5.2, bone);
 
         let diff = self.difficulty();
         let size_label = self
@@ -9520,11 +10722,11 @@ impl Game {
             diff.name().to_uppercase(),
             size_label.to_uppercase()
         );
-        ui.text_right_shadow(&right_top, 464.0, 12.5, 5.2, art::TEAL2, true);
+        ui.text_right_shadow(&right_top, 464.0, 10.5, 5.2, art::TEAL2, true);
         ui.text_right(
             &format!("{:.0}/{:.0} XP", self.player.xp, self.player.xp_next),
             464.0,
-            24.0,
+            21.0,
             5.0,
             bone,
             false,
@@ -9532,20 +10734,20 @@ impl Game {
 
         // Barra de experiencia fina al pie de la cabecera.
         let xf = (self.player.xp / self.player.xp_next.max(1.0)).clamp(0.0, 1.0);
-        ui.rect(11.0, 27.5, 458.0, 3.5, art::INK);
-        ui.rect(11.0, 27.5, 458.0 * xf, 3.5, art::VIOLET2);
-        ui.rect(11.0, 27.5, 458.0 * xf, 1.0, art::alpha(art::VIOLET3, 0.85));
+        ui.rect(11.0, 24.0, 458.0, 3.0, art::INK);
+        ui.rect(11.0, 24.0, 458.0 * xf, 3.0, art::VIOLET2);
+        ui.rect(11.0, 24.0, 458.0 * xf, 1.0, art::alpha(art::VIOLET3, 0.85));
         for i in 1..10 {
-            ui.rect(11.0 + i as f32 * 45.8, 27.5, 0.6, 3.5, art::alpha(art::VOID, 0.75));
+            ui.rect(11.0 + i as f32 * 45.8, 24.0, 0.6, 3.0, art::alpha(art::VOID, 0.75));
         }
 
         // ===== Barra inferior: héroe, vida, esquiva, ataques y oro =====
-        ui.rect(0.0, 238.0, VW, 32.0, panel);
-        ui.rect(0.0, 238.0, VW, 1.0, art::alpha(art::GOLD2, 0.85));
-        ui.rect(0.0, 239.0, VW, 1.0, art::alpha(art::VOID, 0.65));
+        ui.rect(0.0, HUD_BOTTOM, VW, VH - HUD_BOTTOM, panel);
+        ui.rect(0.0, HUD_BOTTOM, VW, 1.0, art::alpha(art::GOLD2, 0.85));
+        ui.rect(0.0, HUD_BOTTOM + 1.0, VW, 1.0, art::alpha(art::VOID, 0.65));
 
         // Cristal teal de la izquierda.
-        let (kx, ky) = (17.0f32, 254.0f32);
+        let (kx, ky) = (17.0f32, 256.0f32);
         ui.triangle(vec2(kx, ky - 9.0), vec2(kx - 5.5, ky), vec2(kx, ky + 9.0), art::TEAL1);
         ui.triangle(vec2(kx, ky - 9.0), vec2(kx + 5.5, ky), vec2(kx, ky + 9.0), art::TEAL2);
         ui.triangle(vec2(kx, ky - 9.0), vec2(kx - 5.5, ky), vec2(kx, ky), art::TEAL2);
@@ -9555,15 +10757,15 @@ impl Game {
 
         // Nombre, nivel y cifras de vida.
         let hero_name = self.meta.name.to_uppercase();
-        ui.text_shadow(&hero_name, 30.0, 248.5, 7.4, gold_hi, true);
+        ui.text_shadow(&hero_name, 30.0, 250.5, 7.4, gold_hi, true);
         let nw = ui.measure(&hero_name, 7.4, true);
         let lvl = format!("NIVEL {}", self.player.level);
         let lvl_x = (30.0 + nw + 7.0).min(104.0);
-        ui.text(&lvl, lvl_x, 248.5, 4.6, bone);
+        ui.text(&lvl, lvl_x, 250.5, 4.6, bone);
         ui.text_right(
             &format!("{:.0}/{:.0}", self.player.hp, self.player.max_hp),
             204.0,
-            248.5,
+            250.5,
             5.0,
             art::BONE2,
             true,
@@ -9578,7 +10780,7 @@ impl Game {
         } else {
             art::BLOOD2
         };
-        let (hx, hy, hw, hh) = (30.0f32, 251.5f32, 140.0f32, 7.0f32);
+        let (hx, hy, hw, hh) = (30.0f32, 253.5f32, 140.0f32, 7.0f32);
         ui.rect(hx, hy, hw, hh, art::BLOOD0);
         ui.rect(hx, hy, hw * hp_frac, hh, hp_col);
         ui.rect(hx, hy, hw * hp_frac, 1.6, art::alpha(art::BLOOD3, 0.85));
@@ -9589,15 +10791,15 @@ impl Game {
 
         // Esquiva: barra teal bajo la vida.
         let df = 1.0 - (self.player.dash_cd / self.player.dash_cd_max.max(0.1)).clamp(0.0, 1.0);
-        ui.rect(30.0, 261.0, 76.0, 3.0, art::alpha(art::TEAL0, 0.95));
-        ui.rect(30.0, 261.0, 76.0 * df, 3.0, art::TEAL2);
-        ui.rect(30.0, 261.0, 76.0 * df, 1.0, art::TEAL3);
-        ui.text("ESQUIVA", 110.0, 264.0, 4.8, art::TEAL3);
+        ui.rect(30.0, 262.5, 76.0, 3.0, art::alpha(art::TEAL0, 0.95));
+        ui.rect(30.0, 262.5, 76.0 * df, 3.0, art::TEAL2);
+        ui.rect(30.0, 262.5, 76.0 * df, 1.0, art::TEAL3);
+        ui.text("ESQUIVA", 110.0, 265.8, 4.8, art::TEAL3);
 
         // Ataques equipados: seis huecos con marco dorado doble.
         for i in 0..MAX_EQUIPPED {
             let x = 214.0 + i as f32 * 22.0;
-            let y = 245.0;
+            let y = 245.5;
             let sz = 19.0;
             if let Some(e) = self.equipped_attacks.get(i) {
                 let d = &self.attacks[e.def];
@@ -9630,21 +10832,21 @@ impl Game {
 
         // Llaves normales y llaves negras.
         let key_col = if self.keys > 0 { art::GOLD2 } else { art::BONE0 };
-        draw_ui_key(ui, vec2(350.0, 252.5), 4.4, key_col, 1.0);
-        ui.text_shadow(&format!("{}", self.keys), 357.0, 256.0, 6.2, key_col, true);
+        draw_ui_key(ui, vec2(350.0, 254.5), 4.4, key_col, 1.0);
+        ui.text_shadow(&format!("{}", self.keys), 357.0, 258.0, 6.2, key_col, true);
         let black_col = if self.special_keys > 0 {
             art::VIOLET3
         } else {
             art::BONE0
         };
-        draw_black_key_marker(ui, 376.0, 250.5, 0.85, 1.0);
-        ui.text_shadow(&format!("{}", self.special_keys), 383.0, 256.0, 6.2, black_col, true);
+        draw_black_key_marker(ui, 376.0, 252.5, 0.85, 1.0);
+        ui.text_shadow(&format!("{}", self.special_keys), 383.0, 258.0, 6.2, black_col, true);
 
         // Oro y peso/objetivo.
         let gold_text = format!("{}", self.player.gold);
         let gw = ui.measure(&gold_text, 7.6, true);
-        draw_ui_coin(ui, vec2(469.0 - gw - 9.0, 250.5), 4.6, 1.0);
-        ui.text_right_shadow(&gold_text, 469.0, 255.0, 7.6, art::GOLD3, true);
+        draw_ui_coin(ui, vec2(469.0 - gw - 9.0, 252.5), 4.6, 1.0);
+        ui.text_right_shadow(&gold_text, 469.0, 257.0, 7.6, art::GOLD3, true);
         let weight = self.gold_weight();
         let info = if self.debt > 0 {
             format!("DEUDA {}", self.debt)
@@ -9654,7 +10856,7 @@ impl Game {
         ui.text_right(
             &info,
             469.0,
-            266.0,
+            267.5,
             4.4,
             if self.debt > 0 {
                 art::BLOOD3
@@ -9673,12 +10875,12 @@ impl Game {
             if let Some(b) = self.enemies.iter().find(|e| e.boss && !e.dead) {
                 let bx = 132.0;
                 let bw = 216.0;
-                ui.rect(bx, 37.0, bw, 17.0, Color::new(0.031, 0.024, 0.051, 0.95));
-                ui.rect_lines(bx, 37.0, bw, 17.0, 0.7, art::alpha(art::GOLD1, 0.85));
+                ui.rect(bx, 32.0, bw, 17.0, Color::new(0.031, 0.024, 0.051, 0.95));
+                ui.rect_lines(bx, 32.0, bw, 17.0, 0.7, art::alpha(art::GOLD1, 0.85));
                 let name = b.name.to_uppercase();
                 let nw = ui.measure(&name, 5.2, true);
-                ui.text_shadow(&name, 240.0 - nw * 0.5, 45.5, 5.2, art::BONE2, true);
-                let (hx, hy, hw, hh) = (136.0f32, 47.5f32, 208.0f32, 4.5f32);
+                ui.text_shadow(&name, 240.0 - nw * 0.5, 40.5, 5.2, art::BONE2, true);
+                let (hx, hy, hw, hh) = (136.0f32, 42.5f32, 208.0f32, 4.5f32);
                 ui.rect(hx, hy, hw, hh, art::BLOOD0);
                 let frac = (b.hp / b.max_hp).clamp(0.0, 1.0);
                 ui.rect(hx, hy, hw * frac, hh, art::BLOOD2);
@@ -9690,163 +10892,277 @@ impl Game {
         }
     }
 
-    /// Brújula de la cripta    /// Brújula de la cripta: un disco de navegación con las salas exploradas
-    /// como puntos de luz, no una rejilla de habitaciones.
+    /// Plano compacto de la cripta. Sustituye a la vieja brújula: rejilla
+    /// real, puertas como muescas y solo la información que importa de un
+    /// vistazo. El panel se atenúa durante el combate para no tapar la acción.
     fn draw_minimap(&self, ui: &Ui) {
         if self.rooms.len() < 5 {
             return;
         }
-        let cx = 430.0;
-        let cy = 82.0;
-        let rad = 30.0;
-        // Disco oscuro y aro dorado doble.
-        ui.circle(cx, cy, rad, Color::new(0.039, 0.031, 0.071, 0.94));
-        draw_circle_lines(ui.x(cx), ui.y(cy), ui.s(rad), ui.s(1.4), art::GOLD2);
-        draw_circle_lines(ui.x(cx), ui.y(cy), ui.s(rad - 1.7), ui.s(0.6), art::GOLD0);
-        draw_circle_lines(ui.x(cx), ui.y(cy), ui.s(rad - 4.2), ui.s(0.5), art::alpha(art::GOLD1, 0.45));
-        // Marcas cardinales.
-        for k in 0..8 {
-            let a = k as f32 * std::f32::consts::TAU / 8.0;
-            let (sa, ca) = a.sin_cos();
-            let inner = if k % 2 == 0 { rad - 4.6 } else { rad - 3.0 };
-            ui.line(
-                cx + ca * inner,
-                cy + sa * inner,
-                cx + ca * (rad - 1.0),
-                cy + sa * (rad - 1.0),
-                if k % 2 == 0 { 1.0 } else { 0.5 },
-                art::alpha(art::GOLD2, 0.70),
+        let kind = self.current_kind();
+        let in_combat = !self.cleared && matches!(kind, RoomKind::Combat | RoomKind::Boss);
+        let c = vec2(424.0, 76.0);
+        let r = 39.0;
+        let tau = std::f32::consts::TAU;
+
+        // El medallón se aparta cuando el héroe pasa por detrás: sin esto,
+        // el plano le tapaba la cabeza en la esquina superior derecha.
+        let near = (self.player.pos.distance(c) - r).max(0.0);
+        let veil = (near / 30.0).clamp(0.0, 1.0);
+        let a = 0.14 + 0.86 * veil;
+        let fade = (if in_combat { 0.55 } else { 1.0 }) * a;
+
+        // Medallón de piedra: sombra, disco y vetas concéntricas. Nada de
+        // marco cuadrado; el plano vive dentro de un aro de bronce.
+        ui.circle(
+            c.x + 2.0,
+            c.y + 3.0,
+            r,
+            Color::new(0.0, 0.0, 0.0, 0.30 * a),
+        );
+        ui.circle(
+            c.x,
+            c.y,
+            r - 1.2,
+            Color::new(0.050, 0.042, 0.068, 0.965 * a),
+        );
+        for rr in [13.0, 23.0, 32.0] {
+            draw_circle_lines(
+                ui.x(c.x),
+                ui.y(c.y),
+                ui.s(rr),
+                ui.s(0.45),
+                with_alpha(art::GOLD0, 0.09 * a),
             );
         }
-        // Flecha y letra N.
-        ui.triangle(
-            vec2(cx, cy - rad + 2.0),
-            vec2(cx - 2.2, cy - rad + 5.2),
-            vec2(cx + 2.2, cy - rad + 5.2),
-            art::GOLD3,
+        draw_circle_lines(
+            ui.x(c.x),
+            ui.y(c.y),
+            ui.s(r),
+            ui.s(1.4),
+            with_alpha(art::GOLD2, 0.92 * a),
         );
-        let nw = ui.measure("N", 4.6, true);
-        ui.text_bold("N", cx - nw * 0.5, cy + rad - 4.0, 4.6, art::GOLD2, true);
+        draw_circle_lines(
+            ui.x(c.x),
+            ui.y(c.y),
+            ui.s(r - 3.6),
+            ui.s(0.45),
+            with_alpha(art::GOLD0, 0.38 * a),
+        );
+        // Marcas de compás: doce, más largas en los ejes.
+        for k in 0..12 {
+            let ang = k as f32 * tau / 12.0 - std::f32::consts::FRAC_PI_2;
+            let (sa, ca) = ang.sin_cos();
+            let inner = if k % 3 == 0 { r - 8.0 } else { r - 5.4 };
+            ui.line(
+                c.x + ca * inner,
+                c.y + sa * inner,
+                c.x + ca * (r - 3.8),
+                c.y + sa * (r - 3.8),
+                0.55,
+                with_alpha(art::GOLD1, 0.65 * a),
+            );
+        }
+        // Remaches en las diagonales del aro.
+        for k in 0..4 {
+            let ang = k as f32 * tau / 4.0 + std::f32::consts::FRAC_PI_4;
+            let (sa, ca) = ang.sin_cos();
+            let rx = c.x + ca * (r - 6.2);
+            let ry = c.y + sa * (r - 6.2);
+            ui.circle(rx, ry, 0.9, with_alpha(art::GOLD1, 0.92 * a));
+            ui.circle(rx, ry, 0.35, with_alpha(art::GOLD3, 0.92 * a));
+        }
+
+        self.draw_crypt_plan(ui, c, 0.83, fade);
+    }
+
+    /// Plano compartido por el minimapa y la carta grande: rejilla real de
+    /// salas, puertas como muescas y un icono por tipo. `k` escala el dibujo
+    /// (0.83 para el minimapa) y `fade` lo atenúa durante el combate o cuando
+    /// el héroe pasa por detrás del medallón.
+    fn draw_crypt_plan(&self, ui: &Ui, center: Vec2, k: f32, fade: f32) {
+        let cell_w = 10.0 * k;
+        let cell_h = 8.0 * k;
+        let step = 12.5 * k;
 
         let minx = self.rooms.iter().map(|r| r.gx).min().unwrap_or(0);
         let maxx = self.rooms.iter().map(|r| r.gx).max().unwrap_or(0);
         let miny = self.rooms.iter().map(|r| r.gy).min().unwrap_or(0);
         let maxy = self.rooms.iter().map(|r| r.gy).max().unwrap_or(0);
-        let span = ((maxx - minx).max(maxy - miny)).max(1) as f32;
-        // El medio span es lo que se aparta una sala del centro, así que
-        // el paso se calcula sobre él para llenar el círculo de verdad.
-        let step = (rad - 8.0) / (span * 0.5);
-        let ox = cx - (minx + maxx) as f32 * 0.5 * step;
-        let oy = cy - (miny + maxy) as f32 * 0.5 * step;
+        let ox = center.x - (minx + maxx) as f32 * 0.5 * step;
+        let oy = center.y - (miny + maxy) as f32 * 0.5 * step;
         let node = |room: &Room| vec2(ox + room.gx as f32 * step, oy + room.gy as f32 * step);
-
-        let adjacent_visited = |room: &Room| {
-            [(-1, 0), (1, 0), (0, -1), (0, 1)].iter().any(|(dx, dy)| {
-                self.room_at(room.gx + dx, room.gy + dy)
-                    .map(|j| self.rooms[j].visited)
-                    .unwrap_or(false)
-            })
+        let known = |room: &Room| {
+            room.visited
+                || [(-1, 0), (1, 0), (0, -1), (0, 1)]
+                    .iter()
+                    .any(|(dx, dy)| {
+                        self.room_at(room.gx + dx, room.gy + dy)
+                            .map(|j| self.rooms[j].visited)
+                            .unwrap_or(false)
+                    })
         };
 
-        // Pasillos entre salas conocidas.
+        // Pasillos de centro a centro: las celdas los tapan y solo queda el
+        // hueco entre ambas, que se lee como una puerta.
         for room in &self.rooms {
-            if !room.visited && !adjacent_visited(room) {
+            if !known(room) {
                 continue;
             }
             let a = node(room);
-            for (dir, (dx, dy)) in [(1, (1, 0)), (2, (0, 1))] {
+            for (dir, dx, dy) in [(1usize, 1, 0), (2, 0, 1)] {
                 if !room.doors[dir] {
                     continue;
                 }
                 if let Some(j) = self.room_at(room.gx + dx, room.gy + dy) {
                     let other = &self.rooms[j];
-                    if !room.visited && !other.visited {
+                    if !known(other) {
                         continue;
                     }
-                    let b = node(other);
-                    let known = room.visited && other.visited;
-                    let prog = if known {
-                        1.0
+                    let both = room.visited && other.visited;
+                    let col = if both { art::GOLD1 } else { art::BONE0 };
+                    let al = if both { 0.60 } else { 0.24 };
+                    let th = (1.6 * k).max(0.8);
+                    if dir == 1 {
+                        ui.rect(a.x, a.y - th * 0.5, step, th, with_alpha(col, al * fade));
                     } else {
-                        room.map_anim.clamp(0.0, 1.0)
-                    };
-                    let ex = a.x + (b.x - a.x) * prog;
-                    let ey = a.y + (b.y - a.y) * prog;
-                    ui.line(
-                        a.x,
-                        a.y,
-                        ex,
-                        ey,
-                        if known { 1.2 } else { 0.6 },
-                        if known {
-                            art::alpha(art::GOLD1, 0.80)
-                        } else {
-                            art::alpha(art::BONE0, 0.35)
-                        },
-                    );
+                        ui.rect(a.x - th * 0.5, a.y, th, step, with_alpha(col, al * fade));
+                    }
                 }
             }
         }
 
-        // Salas como casillas de piedra dentro de la brújula.
-        let (rw, rh) = (5.2f32, 4.0f32);
         for (i, room) in self.rooms.iter().enumerate() {
-            let p = node(room);
-            if !room.visited {
-                if room.kind == RoomKind::Vault {
-                    if room.vault_open {
-                        draw_open_lock_marker(ui, p.x, p.y, 1.0, 0.90);
-                    } else {
-                        draw_black_key_marker(ui, p.x, p.y, 0.62, 0.95);
-                    }
-                } else if adjacent_visited(room) {
-                    ui.rect_lines(
-                        p.x - rw * 0.5,
-                        p.y - rh * 0.5,
-                        rw,
-                        rh,
-                        0.5,
-                        art::alpha(art::BONE0, 0.40),
-                    );
-                }
+            if !known(room) {
                 continue;
             }
+            let p = node(room);
+            let x = p.x - cell_w * 0.5;
+            let y = p.y - cell_h * 0.5;
+            if !room.visited {
+                corner_ticks(
+                    ui,
+                    x,
+                    y,
+                    cell_w,
+                    cell_h,
+                    (0.7 * k).max(0.45),
+                    (cell_w.min(cell_h) * 0.34).max(1.6 * k),
+                    with_alpha(art::BONE0, 0.30 * fade),
+                );
+                continue;
+            }
+
             let current = i == self.room_index;
+            let kind = room.kind;
+            let edge = if current { art::TEAL2 } else { kind.color() };
             let fill = if current {
-                art::TEAL0
+                with_alpha(art::TEAL0, 0.50)
             } else {
-                Color::new(0.085, 0.073, 0.125, 0.98)
+                Color::new(0.082, 0.070, 0.115, 0.97)
             };
-            let edge = if current {
-                art::TEAL2
-            } else {
-                room.kind.color()
-            };
-            ui.rect(p.x - rw * 0.5, p.y - rh * 0.5, rw, rh, fill);
-            ui.rect_lines(p.x - rw * 0.5, p.y - rh * 0.5, rw, rh, if current { 1.0 } else { 0.7 }, edge);
             if current {
-                let pulse = 0.55 + (self.time * 4.0).sin() * 0.25;
-                ui.rect_lines(
-                    p.x - rw * 0.5 - 1.2,
-                    p.y - rh * 0.5 - 1.2,
-                    rw + 2.4,
-                    rh + 2.4,
-                    0.5,
-                    art::alpha(art::GOLD2, 0.35 + pulse * 0.45),
+                let pulse = 0.5 + (self.time * 3.4).sin() * 0.5;
+                ui.rect(
+                    x - 1.4 * k,
+                    y - 1.4 * k,
+                    cell_w + 2.8 * k,
+                    cell_h + 2.8 * k,
+                    with_alpha(art::TEAL2, (0.08 + pulse * 0.10) * fade),
                 );
             }
-            if room.has_chest && !room.chest_opened {
-                ui.rect(p.x + rw * 0.5 - 2.0, p.y - rh * 0.5, 2.0, 2.0, art::GOLD3);
+            ui.rect(x, y, cell_w, cell_h, fill);
+            ui.rect_lines(
+                x,
+                y,
+                cell_w,
+                cell_h,
+                (if current { 1.0 } else { 0.6 }) * k,
+                with_alpha(edge, (if current { 1.0 } else { 0.72 }) * fade),
+            );
+            if current {
+                ui.rect_lines(
+                    x + 1.4 * k,
+                    y + 1.4 * k,
+                    cell_w - 2.8 * k,
+                    cell_h - 2.8 * k,
+                    0.45 * k,
+                    with_alpha(art::GOLD2, 0.50 * fade),
+                );
             }
-            if room.kind == RoomKind::Vault {
-                if room.vault_open {
-                    draw_open_lock_marker(ui, p.x, p.y, 0.95, 0.95);
-                } else {
-                    draw_black_key_marker(ui, p.x, p.y, 0.58, 0.95);
+
+            if current {
+                let pulse = 0.6 + (self.time * 4.2).sin() * 0.4;
+                ui.circle(p.x, p.y, 2.4 * k, with_alpha(art::TEAL3, 0.18 * pulse * fade));
+                ui.circle(p.x, p.y, 1.3 * k, with_alpha(C_WHITE, 0.95 * fade));
+            } else {
+                let icon = with_alpha(
+                    if !room.cleared && matches!(kind, RoomKind::Combat | RoomKind::Boss) {
+                        C_RED
+                    } else {
+                        kind.color()
+                    },
+                    fade,
+                );
+                match kind {
+                    RoomKind::Start => plan_portal(ui, p, k, icon),
+                    RoomKind::Combat => {
+                        if room.cleared {
+                            ui.rect(
+                                p.x - 1.6 * k,
+                                p.y - 0.5 * k,
+                                3.2 * k,
+                                1.0 * k,
+                                with_alpha(kind.color(), 0.38 * fade),
+                            );
+                        } else {
+                            plan_skull(ui, p, k, icon);
+                        }
+                    }
+                    RoomKind::Boss => plan_boss(ui, p, k, icon),
+                    RoomKind::Shop => plan_bag(ui, p, k, icon),
+                    RoomKind::Rest => plan_flame(ui, p, k, icon),
+                    RoomKind::Treasure => plan_chest(ui, p, k, icon),
+                    RoomKind::Vault => {
+                        if room.vault_open {
+                            plan_open_lock(ui, p, k, with_alpha(art::VIOLET3, fade));
+                        } else {
+                            plan_key(ui, p, k, with_alpha(art::VIOLET3, fade));
+                        }
+                    }
                 }
             }
-            if room.locked.iter().any(|&l| l) && room.kind != RoomKind::Vault {
-                ui.rect(p.x - rw * 0.5, p.y - rh * 0.5, 2.2, 2.2, art::GOLD2);
+
+            if room.has_chest && !room.chest_opened && kind != RoomKind::Treasure {
+                plan_chest(
+                    ui,
+                    vec2(x + cell_w - 1.8 * k, y + 1.8 * k),
+                    k * 0.62,
+                    with_alpha(art::GOLD3, fade),
+                );
+            }
+
+            for dir in 0..4 {
+                if !room.locked[dir] || kind == RoomKind::Vault {
+                    continue;
+                }
+                let (mx, my) = match dir {
+                    0 => (p.x, y),
+                    1 => (x + cell_w, p.y),
+                    2 => (p.x, y + cell_h),
+                    _ => (x, p.y),
+                };
+                if k >= 1.4 {
+                    plan_lock(ui, vec2(mx, my), k * 0.75, with_alpha(art::GOLD2, fade));
+                } else {
+                    ui.rect(
+                        mx - 1.0 * k,
+                        my - 1.0 * k,
+                        2.0 * k,
+                        2.0 * k,
+                        with_alpha(art::GOLD2, fade),
+                    );
+                }
             }
         }
     }
@@ -10283,6 +11599,7 @@ impl Game {
             ("Ajustes", C_GREEN),
             ("Estadísticas", C_WHITE),
             ("Audio", Color::from_rgba(232, 160, 92, 255)),
+            ("LAN", C_CYAN),
         ];
         for (i, (label, color)) in actions.iter().enumerate() {
             ui_button(ui, menu_action_rect(i), label, *color, m);
@@ -10966,6 +12283,136 @@ impl Game {
                 );
             }
         }
+    }
+
+    /// Confirmación de puerta: panel modal con la pregunta, el destino y los
+    /// botones Sí/No. La partida queda congelada mientras está abierta.
+    fn draw_door_dialog(&self, ui: &Ui) {
+        let dir = match self.door_ask {
+            Some(d) => d,
+            None => return,
+        };
+        let target = self.door_target(dir);
+        let kind = target.map(|i| self.rooms[i].kind);
+        let accent = kind.map(|k| k.color()).unwrap_or(C_CYAN);
+        let dest = target
+            .map(|t| self.door_destination_text(t))
+            .unwrap_or("esa habitación");
+        let m = self.mouse_virtual();
+
+        ui.rect(0.0, 0.0, VW, VH, Color::new(0.02, 0.012, 0.03, 0.68));
+        ui.panel(104.0, 88.0, 272.0, 94.0, with_alpha(accent, 0.82));
+
+        ui.rect(104.0, 88.0, 272.0, 15.0, Color::new(0.068, 0.054, 0.096, 0.98));
+        ui.rect(104.0, 102.0, 272.0, 1.0, with_alpha(art::GOLD2, 0.75));
+        let title = "CRUZAR LA PUERTA";
+        let tw = ui.measure(title, 6.0, true);
+        ui.text_shadow(title, 240.0 - tw * 0.5, 98.5, 6.0, art::GOLD3, true);
+
+        // Puerta tallada a la izquierda del texto.
+        let dx = 128.0;
+        let dy = 121.0;
+        ui.rect(dx - 10.0, dy - 14.0, 20.0, 28.0, Color::from_rgba(52, 48, 70, 255));
+        ui.rect(dx - 8.0, dy - 12.0, 16.0, 24.0, Color::from_rgba(50, 32, 20, 255));
+        ui.rect(dx - 7.0, dy - 11.0, 14.0, 22.0, Color::from_rgba(92, 60, 34, 255));
+        for i in 0..3 {
+            ui.rect(
+                dx - 7.0 + (i as f32 + 1.0) * 4.6,
+                dy - 11.0,
+                0.8,
+                22.0,
+                Color::from_rgba(56, 35, 20, 255),
+            );
+        }
+        ui.rect(dx, dy - 7.0, 14.0, 1.4, Color::from_rgba(32, 30, 40, 255));
+        ui.rect(dx, dy + 6.0, 14.0, 1.4, Color::from_rgba(32, 30, 40, 255));
+        ui.circle(dx + 5.0, dy, 1.6, with_alpha(art::GOLD3, 0.95));
+        ui.circle(dx + 5.0, dy, 0.7, Color::from_rgba(60, 42, 12, 255));
+
+        let q = "¿Seguro que quieres entrar a";
+        ui.text(q, 148.0, 118.0, 5.0, Color::from_rgba(232, 228, 242, 255));
+        let q2 = format!("{}?", dest);
+        ui.text_bold(&q2, 148.0, 128.0, 5.2, accent, true);
+        ui.text(
+            "La sala quedará marcada en la brújula.",
+            148.0,
+            136.5,
+            4.0,
+            Color::from_rgba(146, 140, 164, 255),
+        );
+
+        self.draw_door_option(ui, door_yes_rect(), "SÍ", 0, C_GREEN, m);
+        self.draw_door_option(ui, door_no_rect(), "NO", 1, C_RED, m);
+
+        let hint = "← → elegir   ·   Enter confirmar   ·   Esc volver";
+        let hw = ui.measure(hint, 4.2, false);
+        ui.text(
+            hint,
+            240.0 - hw * 0.5,
+            177.0,
+            4.2,
+            Color::from_rgba(148, 142, 166, 255),
+        );
+    }
+
+    fn draw_door_option(
+        &self,
+        ui: &Ui,
+        r: Rect,
+        label: &str,
+        idx: usize,
+        accent: Color,
+        m: Vec2,
+    ) {
+        let selected = self.door_choice == idx || r.contains(m);
+        ui.rect(
+            r.x,
+            r.y,
+            r.w,
+            r.h,
+            if selected {
+                Color::new(0.155, 0.125, 0.185, 0.98)
+            } else {
+                Color::new(0.060, 0.050, 0.080, 0.96)
+            },
+        );
+        ui.rect_lines(
+            r.x,
+            r.y,
+            r.w,
+            r.h,
+            if selected { 1.6 } else { 0.9 },
+            with_alpha(accent, if selected { 1.0 } else { 0.55 }),
+        );
+        if selected {
+            ui.rect_lines(
+                r.x + 2.0,
+                r.y + 2.0,
+                r.w - 4.0,
+                r.h - 4.0,
+                0.5,
+                with_alpha(accent, 0.45),
+            );
+            // Marcador de selección a la izquierda del texto.
+            ui.circle(r.x + 9.0, r.y + r.h * 0.5, 1.8, accent);
+        }
+        let w = ui.measure(label, 7.0, true);
+        ui.text_shadow(
+            label,
+            r.x + (r.w - w) * 0.5 + 3.0,
+            r.y + 13.5,
+            7.0,
+            if selected { accent } else { C_WHITE },
+            true,
+        );
+        let key = if idx == 0 { "S" } else { "N" };
+        ui.text(
+            key,
+            r.x + r.w - 8.0,
+            r.y + 8.0,
+            4.0,
+            with_alpha(accent, 0.60),
+        );
     }
 
     fn draw_pause(&self, ui: &Ui) {
@@ -11690,305 +13137,90 @@ impl Game {
     fn draw_map(&self, ui: &Ui) {
         let a = (self.map_t * 4.0).clamp(0.0, 1.0);
         ui.rect(0.0, 0.0, VW, VH, Color::new(0.01, 0.008, 0.02, 0.86 * a));
-        ui.panel(112.0, 26.0, 256.0, 222.0, with_alpha(C_GOLD, 0.55));
-
-        // Esquinas grabadas.
-        for (x, y, sx, sy) in [
-            (118.0, 32.0, 1.0, 1.0),
-            (362.0, 32.0, -1.0, 1.0),
-            (118.0, 242.0, 1.0, -1.0),
-            (362.0, 242.0, -1.0, -1.0),
+        let (px, py, pw, ph) = (78.0, 14.0, 324.0, 240.0);
+        ui.panel(px, py, pw, ph, with_alpha(C_GOLD, 0.55));
+        for (cx, cy, sx, sy) in [
+            (px + 6.0, py + 6.0, 1.0, 1.0),
+            (px + pw - 6.0, py + 6.0, -1.0, 1.0),
+            (px + 6.0, py + ph - 6.0, 1.0, -1.0),
+            (px + pw - 6.0, py + ph - 6.0, -1.0, -1.0),
         ] {
-            ui.line(x, y, x + sx * 10.0, y, 0.8, with_alpha(C_GOLD, 0.35));
-            ui.line(x, y, x, y + sy * 10.0, 0.8, with_alpha(C_GOLD, 0.35));
+            ui.line(cx, cy, cx + sx * 10.0, cy, 0.8, with_alpha(C_GOLD, 0.35));
+            ui.line(cx, cy, cx, cy + sy * 10.0, 0.8, with_alpha(C_GOLD, 0.35));
         }
 
-        ui.text_center_shadow("Carta de la cripta", 46.0, 10.0, C_GOLD);
+        ui.text_center_shadow("PLANO DE LA CRIPTA", 28.0, 10.0, art::GOLD3);
+        let visited = self.rooms.iter().filter(|r| r.visited).count();
         ui.text_center(
             &format!(
-                "Piso {}   ·   Llaves: {}   ·   Negras: {}",
-                self.floor, self.keys, self.special_keys
+                "PISO {} · SALAS {}/{} · LLAVES {} · NEGRAS {}",
+                self.floor,
+                visited,
+                self.rooms.len(),
+                self.keys,
+                self.special_keys
             ),
-            60.0,
-            6.2,
-            if self.keys > 0 || self.special_keys > 0 {
-                C_GOLD
+            43.0,
+            5.4,
+            art::BONE2,
+        );
+
+        self.draw_crypt_plan(ui, vec2(240.0, 120.0), 2.4, 1.0);
+
+        // Ficha de la sala actual: tipo, tamaño y lo que queda por hacer.
+        let room = &self.rooms[self.room_index];
+        let state = if !room.cleared {
+            let alive = self.enemies.iter().filter(|e| !e.dead).count();
+            if alive > 0 {
+                format!("{} enemigos", alive)
             } else {
-                Color::from_rgba(190, 184, 210, 255)
-            },
-        );
-
-        // Rosa de los vientos y polvo de estrellas.
-        let mcx = 240.0;
-        let mcy = 140.0;
-        draw_circle_lines(
-            ui.x(mcx),
-            ui.y(mcy),
-            ui.s(62.0),
-            ui.s(0.7),
-            with_alpha(C_GOLD, 0.10),
-        );
-        draw_circle_lines(
-            ui.x(mcx),
-            ui.y(mcy),
-            ui.s(47.0),
-            ui.s(0.5),
-            with_alpha(C_GOLD, 0.07),
-        );
-        for k in 0..8 {
-            let ang = k as f32 * std::f32::consts::FRAC_PI_4;
-            let (sa, ca) = ang.sin_cos();
-            ui.line(
-                mcx + ca * 44.0,
-                mcy + sa * 44.0,
-                mcx + ca * 62.0,
-                mcy + sa * 62.0,
-                0.5,
-                with_alpha(C_GOLD, 0.10),
-            );
-        }
-        for (sx, sy) in [
-            (178.0, 88.0),
-            (302.0, 94.0),
-            (186.0, 202.0),
-            (308.0, 198.0),
-            (238.0, 78.0),
-        ] {
-            ui.circle(sx, sy, 0.6, with_alpha(C_WHITE, 0.35));
-        }
-
-        let minx = self.rooms.iter().map(|r| r.gx).min().unwrap_or(0);
-        let maxx = self.rooms.iter().map(|r| r.gx).max().unwrap_or(0);
-        let miny = self.rooms.iter().map(|r| r.gy).min().unwrap_or(0);
-        let maxy = self.rooms.iter().map(|r| r.gy).max().unwrap_or(0);
-        let cell = 32.0;
-        let x0 = mcx - (maxx - minx) as f32 * cell * 0.5;
-        let y0 = mcy - (maxy - miny) as f32 * cell * 0.5 + 2.0;
-        // Cada nodo se desplaza un poco de la rejilla: el mapa parece una
-        // constelación orgánica, no un plano cuadrado.
-        let node = |room: &Room| {
-            let h = (room.gx.wrapping_mul(73856093) ^ room.gy.wrapping_mul(19349663)) as u32;
-            let jx = ((h & 0xFF) as f32 / 255.0 - 0.5) * 10.0;
-            let jy = (((h >> 8) & 0xFF) as f32 / 255.0 - 0.5) * 10.0;
-            vec2(
-                x0 + (room.gx - minx) as f32 * cell + jx,
-                y0 + (room.gy - miny) as f32 * cell + jy,
-            )
-        };
-        let adjacent_visited = |room: &Room| {
-            [(-1, 0), (1, 0), (0, -1), (0, 1)].iter().any(|(dx, dy)| {
-                self.room_at(room.gx + dx, room.gy + dy)
-                    .map(|j| self.rooms[j].visited)
-                    .unwrap_or(false)
-            })
-        };
-
-        // Hilos de constelación.
-        for room in &self.rooms {
-            if !room.visited && !adjacent_visited(room) {
-                continue;
+                "combate pendiente".to_owned()
             }
-            let a = node(room);
-            for (dir, (dx, dy)) in [(1, (1, 0)), (2, (0, 1))] {
-                if !room.doors[dir] {
-                    continue;
-                }
-                if let Some(j) = self.room_at(room.gx + dx, room.gy + dy) {
-                    let other = &self.rooms[j];
-                    if !room.visited && !other.visited {
-                        continue;
-                    }
-                    let b = node(other);
-                    let known = room.visited && other.visited;
-                    let prog = if known {
-                        1.0
-                    } else {
-                        room.map_anim.clamp(0.0, 1.0)
-                    };
-                    let ex = a.x + (b.x - a.x) * prog;
-                    let ey = a.y + (b.y - a.y) * prog;
-                    // Hilo ligeramente curvado, como una constelación dibujada
-                    // a mano.
-                    let dx = ex - a.x;
-                    let dy = ey - a.y;
-                    let len = (dx * dx + dy * dy).sqrt().max(1.0);
-                    let bow = ((room.gx * 31 + room.gy * 57 + dir as i32 * 13) as f32 * 0.7).sin()
-                        * 3.2
-                        * prog;
-                    let cxp = (a.x + ex) * 0.5 - dy / len * bow;
-                    let cyp = (a.y + ey) * 0.5 + dx / len * bow;
-                    let lw = if known { 1.0 } else { 0.6 };
-                    let lc = if known {
-                        with_alpha(C_GOLD, 0.38)
-                    } else {
-                        with_alpha(C_WHITE, 0.12)
-                    };
-                    let mut prev = a;
-                    for step in 1..=6 {
-                        let t = step as f32 / 6.0;
-                        let mt = 1.0 - t;
-                        let px = mt * mt * a.x + 2.0 * mt * t * cxp + t * t * ex;
-                        let py = mt * mt * a.y + 2.0 * mt * t * cyp + t * t * ey;
-                        ui.line(prev.x, prev.y, px, py, lw, lc);
-                        prev = vec2(px, py);
-                    }
-                }
-            }
-        }
-
-        for (i, room) in self.rooms.iter().enumerate() {
-            let p = node(room);
-            let current = i == self.room_index;
-            if !room.visited {
-                if room.kind == RoomKind::Vault {
-                    if room.vault_open {
-                        draw_open_lock_marker(ui, p.x, p.y, 1.3, 0.95);
-                    } else {
-                        draw_black_key_marker(ui, p.x, p.y, 1.25, 1.0);
-                    }
-                    ui.text(
-                        "Bóveda",
-                        p.x + 8.0,
-                        p.y + 2.0,
-                        4.0,
-                        with_alpha(C_PURPLE, 0.75),
-                    );
-                } else if adjacent_visited(room) {
-                    draw_circle_lines(
-                        ui.x(p.x),
-                        ui.y(p.y),
-                        ui.s(3.0),
-                        ui.s(0.6),
-                        with_alpha(C_WHITE, 0.20),
-                    );
-                    ui.circle(p.x, p.y, 0.7, with_alpha(C_WHITE, 0.28));
-                }
-                continue;
-            }
-            let c = room.kind.color();
-            let anim = room.map_anim;
-            let fill = Color::new(0.030, 0.025, 0.050, 0.97);
-            // Nodo de constelación: un punto de luz, no un cuadro de mapa.
-            ui.circle(p.x, p.y, 5.2, with_alpha(c, 0.07 + anim * 0.10));
-            ui.circle(p.x, p.y, 2.2, c);
-            ui.circle(p.x, p.y, 0.9, with_alpha(C_WHITE, 0.75));
-            draw_circle_lines(
-                ui.x(p.x),
-                ui.y(p.y),
-                ui.s(5.4),
-                ui.s(if current { 1.2 } else { 0.6 }),
-                if current {
-                    with_alpha(C_GOLD, 0.95)
-                } else {
-                    with_alpha(c, 0.55)
-                },
-            );
-            // Cuatro destellos giran alrededor del nodo, como una estrella.
-            for k in 0..4 {
-                let ang = self.map_t * 0.7 + k as f32 * std::f32::consts::FRAC_PI_2;
-                let (sa, ca) = ang.sin_cos();
-                ui.circle(p.x + ca * 7.2, p.y + sa * 7.2, 0.55, with_alpha(c, 0.55));
-            }
-            match room.kind {
-                RoomKind::Start => {
-                    ui.line(p.x - 2.0, p.y - 2.2, p.x - 2.0, p.y + 2.2, 0.6, c);
-                    ui.line(p.x + 2.0, p.y - 2.2, p.x + 2.0, p.y + 2.2, 0.6, c);
-                    ui.line(p.x - 2.0, p.y - 2.2, p.x + 2.0, p.y - 2.2, 0.6, c);
-                    ui.circle(p.x, p.y + 1.0, 0.6, c);
-                }
-                RoomKind::Combat => {}
-                RoomKind::Shop => {
-                    draw_circle_lines(ui.x(p.x), ui.y(p.y), ui.s(2.4), ui.s(0.7), c);
-                    ui.circle(p.x, p.y, 0.8, c);
-                }
-                RoomKind::Rest => {
-                    ui.circle(p.x, p.y, 2.4, c);
-                    ui.circle(p.x + 1.1, p.y - 0.8, 2.2, fill);
-                }
-                RoomKind::Treasure => {
-                    draw_chest_marker(ui, p.x - 3.4, p.y - 3.0, 6.8, anim);
-                }
-                RoomKind::Vault => {
-                    if room.vault_open {
-                        draw_open_lock_marker(ui, p.x, p.y, 1.3, 0.95);
-                    } else {
-                        draw_black_key_marker(ui, p.x, p.y, 1.25, 1.0);
-                    }
-                }
-                RoomKind::Boss => {
-                    ui.circle(p.x, p.y - 0.4, 2.8, c);
-                    ui.circle(p.x - 1.0, p.y - 0.7, 0.8, fill);
-                    ui.circle(p.x + 1.0, p.y - 0.7, 0.8, fill);
-                    ui.line(p.x - 1.6, p.y + 1.8, p.x + 1.6, p.y + 1.8, 0.6, c);
-                }
-            }
-            if room.has_chest && !room.chest_opened && room.kind != RoomKind::Treasure {
-                draw_chest_marker(ui, p.x + 3.0, p.y - 9.0, 6.0, anim);
-            }
-            if room.locked.iter().any(|&l| l) && room.kind != RoomKind::Vault {
-                ui.circle(p.x + 6.6, p.y + 5.4, 1.2, C_GOLD);
-                ui.rect(p.x + 6.1, p.y + 6.2, 1.0, 2.2, C_GOLD);
-            }
-            if current {
-                let pulse = 0.5 + (self.map_t * 4.0).sin() * 0.25;
-                draw_circle_lines(
-                    ui.x(p.x),
-                    ui.y(p.y),
-                    ui.s(9.5),
-                    ui.s(0.8),
-                    with_alpha(C_GOLD, pulse),
-                );
-                ui.triangle(
-                    vec2(p.x, p.y - 11.0),
-                    vec2(p.x - 2.0, p.y - 14.5),
-                    vec2(p.x + 2.0, p.y - 14.5),
-                    with_alpha(C_GOLD, 0.90),
-                );
-            }
-            if anim < 1.0 {
-                draw_circle_lines(
-                    ui.x(p.x),
-                    ui.y(p.y),
-                    ui.s(5.4 + (1.0 - anim) * 18.0),
-                    ui.s(0.9),
-                    with_alpha(c, (1.0 - anim) * 0.55),
-                );
-            }
-        }
-
-        // Leyenda de la carta.
-        let kinds = [
-            RoomKind::Start,
-            RoomKind::Combat,
-            RoomKind::Shop,
-            RoomKind::Rest,
-            RoomKind::Treasure,
-            RoomKind::Vault,
-            RoomKind::Boss,
-        ];
-        for (k, kind) in kinds.iter().enumerate() {
-            let x = 122.0 + k as f32 * 34.0;
-            let label_x = if *kind == RoomKind::Vault {
-                draw_black_key_marker(ui, x, 219.0, 0.75, 0.95);
-                x + 5.2
+        } else if room.has_chest && !room.chest_opened {
+            "cofre sin abrir".to_owned()
+        } else if room.kind == RoomKind::Vault {
+            if room.vault_open {
+                "abierta".to_owned()
             } else {
-                ui.circle(x, 220.0, 1.7, kind.color());
-                x + 3.6
-            };
-            ui.text(
-                kind.short(),
-                label_x,
-                222.0,
-                3.6,
-                Color::from_rgba(205, 198, 222, 255),
-            );
-        }
+                "sellada".to_owned()
+            }
+        } else {
+            "despejada".to_owned()
+        };
         ui.text_center(
-            "La niebla ritual solo dibuja los hilos de las salas conocidas",
-            208.0,
-            4.6,
-            with_alpha(Color::from_rgba(190, 184, 210, 255), 0.75),
+            &format!("{} · {} · {}", room.kind.name(), room.size.name(), state),
+            193.0,
+            5.4,
+            room.kind.color(),
         );
+
+        // Leyenda en dos filas: iconos del plano, no formas abstractas.
+        let cols = [118.5, 199.5, 280.5, 361.5];
+        let lk = 0.72;
+        legend_slot(ui, cols[0], 205.0, "COMBATE", |p| {
+            plan_skull(ui, p, lk, C_RED)
+        });
+        legend_slot(ui, cols[1], 205.0, "TESORO", |p| {
+            plan_chest(ui, p, lk, art::GOLD2)
+        });
+        legend_slot(ui, cols[2], 205.0, "TIENDA", |p| {
+            plan_bag(ui, p, lk, art::GOLD3)
+        });
+        legend_slot(ui, cols[3], 205.0, "DESCANSO", |p| {
+            plan_flame(ui, p, lk, art::TEAL2)
+        });
+        legend_slot(ui, cols[0], 216.0, "JEFE", |p| {
+            plan_boss(ui, p, lk, C_RED)
+        });
+        legend_slot(ui, cols[1], 216.0, "BÓVEDA", |p| {
+            plan_key(ui, p, lk, art::VIOLET3)
+        });
+        legend_slot(ui, cols[2], 216.0, "COFRE", |p| {
+            plan_chest(ui, p, lk * 0.62, art::GOLD3)
+        });
+        legend_slot(ui, cols[3], 216.0, "TÚ", |p| {
+            ui.circle(p.x, p.y, 1.4, C_WHITE)
+        });
 
         ui_button(
             ui,
@@ -12922,6 +14154,298 @@ impl Game {
         ui_button(ui, stats_back_rect(), "Volver (Esc)", C_CYAN, m);
     }
 
+    fn draw_lan(&self, s: &Sprites, ui: &Ui) {
+        ui.rect(0.0, 0.0, VW, VH, Color::new(0.012, 0.010, 0.022, 0.92));
+        draw_texture_ex(
+            &s.glow_white,
+            ui.x(80.0),
+            ui.y(2.0),
+            Color::new(0.36, 0.20, 0.60, 0.16),
+            DrawTextureParams {
+                dest_size: Some(vec2(ui.s(320.0), ui.s(250.0))),
+                ..Default::default()
+            },
+        );
+        let brick = Color::new(0.30, 0.26, 0.38, 0.05);
+        for row in 0..16 {
+            let y = row as f32 * 18.0;
+            ui.line(0.0, y, VW, y, 0.5, brick);
+            let off = if row % 2 == 0 { 0.0 } else { 18.0 };
+            let mut x = off;
+            while x < VW {
+                ui.line(x, y, x, y + 18.0, 0.5, brick);
+                x += 36.0;
+            }
+        }
+        ui.text_center_shadow("CRIPTA · MODO LAN", 20.0, 11.5, C_GOLD);
+        ui.text_center(
+            "Cooperativo por red local · UDP 47777",
+            31.0,
+            4.8,
+            Color::from_rgba(190, 182, 210, 255),
+        );
+
+        let m = self.mouse_virtual();
+        let n_cls = Class::ALL.len();
+        let host_i = self.lan_ui.host_class.min(n_cls - 1);
+        let guest_i = self.lan_ui.guest_class.min(n_cls - 1);
+        let host_cls = Class::ALL[host_i];
+        let guest_cls = Class::ALL[guest_i];
+
+        // ===== Panel izquierdo: anfitrión =====
+        ui.panel(10.0, 38.0, 226.0, 204.0, with_alpha(C_GOLD, 0.65));
+        ui.text_bold("ANFITRIÓN", 20.0, 50.0, 7.0, C_GOLD, true);
+        lan_button(ui, lan_host_prev_rect(), "<", C_GOLD, m, true);
+        lan_button(ui, lan_host_next_rect(), ">", C_GOLD, m, true);
+        let hn = host_cls.name();
+        let hw = ui.measure(hn, 7.0, true);
+        ui.text_bold(hn, 123.0 - hw * 0.5, 67.8, 7.0, host_cls.color(), true);
+        draw_hero_preview(
+            ui,
+            host_cls,
+            vec2(62.0, 104.0),
+            62.0,
+            skin_color(self.meta.skin),
+            self.meta.hat,
+            self.meta.mask,
+            self.time,
+        );
+        ui.text_bold(&self.meta.name, 108.0, 92.0, 7.0, C_WHITE, true);
+        let hp = Player::new(host_cls, &Meta::default());
+        ui.text(
+            &format!(
+                "Vida {:.0} · Daño {:.0} · Vel. {:.0}",
+                hp.max_hp, hp.damage, hp.speed
+            ),
+            108.0,
+            101.0,
+            4.6,
+            Color::from_rgba(214, 206, 226, 255),
+        );
+        ui.wrap_left(
+            host_cls.desc(),
+            108.0,
+            112.0,
+            122.0,
+            5.0,
+            7.0,
+            Color::from_rgba(166, 158, 186, 255),
+        );
+
+        ui.rect(
+            20.0,
+            138.0,
+            206.0,
+            46.0,
+            Color::new(0.02, 0.016, 0.034, 0.92),
+        );
+        ui.rect_lines(20.0, 138.0, 206.0, 46.0, 0.7, with_alpha(C_GOLD, 0.30));
+        ui.wrap_left(
+            &self.lan_ui.status_host,
+            25.0,
+            144.0,
+            196.0,
+            4.8,
+            6.6,
+            Color::from_rgba(232, 226, 240, 255),
+        );
+        let can_start = self.lan_ui.hosting && self.lan_ui.host_guest.is_some();
+        lan_button(
+            ui,
+            lan_host_toggle_rect(),
+            if self.lan_ui.hosting {
+                "Cerrar sala"
+            } else {
+                "Crear sala"
+            },
+            C_GOLD,
+            m,
+            true,
+        );
+        lan_button(ui, lan_start_rect(), "Iniciar partida", C_GREEN, m, can_start);
+        ui.text(
+            "El invitado se une con tu IP y el puerto.",
+            20.0,
+            222.0,
+            4.4,
+            Color::from_rgba(166, 158, 186, 255),
+        );
+        ui.text(
+            "WASD mover · Espacio esquiva · E interactuar",
+            20.0,
+            230.0,
+            4.4,
+            Color::from_rgba(166, 158, 186, 255),
+        );
+
+        // ===== Panel derecho: invitado =====
+        ui.panel(244.0, 38.0, 226.0, 204.0, with_alpha(C_CYAN, 0.65));
+        ui.text_bold("INVITADO", 254.0, 50.0, 7.0, C_CYAN, true);
+        lan_button(ui, lan_guest_prev_rect(), "<", C_CYAN, m, true);
+        lan_button(ui, lan_guest_next_rect(), ">", C_CYAN, m, true);
+        let gn = guest_cls.name();
+        let gw = ui.measure(gn, 7.0, true);
+        ui.text_bold(gn, 357.0 - gw * 0.5, 67.8, 7.0, guest_cls.color(), true);
+        draw_hero_preview(
+            ui,
+            guest_cls,
+            vec2(286.0, 101.0),
+            62.0,
+            skin_color(self.meta.skin),
+            self.meta.hat,
+            self.meta.mask,
+            self.time,
+        );
+        ui.text_bold(&self.meta.name, 316.0, 86.0, 7.0, C_WHITE, true);
+        let gp = Player::new(guest_cls, &Meta::default());
+        ui.text(
+            &format!(
+                "Vida {:.0} · Daño {:.0} · Vel. {:.0}",
+                gp.max_hp, gp.damage, gp.speed
+            ),
+            316.0,
+            95.0,
+            4.6,
+            Color::from_rgba(214, 206, 226, 255),
+        );
+        ui.wrap_left(
+            guest_cls.desc(),
+            316.0,
+            104.0,
+            144.0,
+            4.8,
+            6.4,
+            Color::from_rgba(166, 158, 186, 255),
+        );
+
+        // Campo de IP.
+        let ip_r = lan_ip_rect();
+        let editing = self.lan_ui.editing_ip;
+        ui.rect(
+            ip_r.x,
+            ip_r.y,
+            ip_r.w,
+            ip_r.h,
+            Color::new(0.02, 0.018, 0.036, 0.96),
+        );
+        ui.rect_lines(
+            ip_r.x,
+            ip_r.y,
+            ip_r.w,
+            ip_r.h,
+            1.0,
+            if editing {
+                C_CYAN
+            } else {
+                with_alpha(C_CYAN, 0.40)
+            },
+        );
+        if self.lan_ui.ip.is_empty() {
+            ui.text(
+                if editing {
+                    "IP del anfitrión..."
+                } else {
+                    "vacío = buscar en LAN"
+                },
+                ip_r.x + 5.0,
+                ip_r.y + 10.5,
+                5.0,
+                Color::from_rgba(120, 114, 142, 255),
+            );
+        } else {
+            let blink = editing && ((self.lan_ui.tick * 2.4) as i32) % 2 == 0;
+            let shown = format!("{}{}", self.lan_ui.ip, if blink { "_" } else { "" });
+            ui.text(&shown, ip_r.x + 5.0, ip_r.y + 10.5, 5.4, C_WHITE);
+        }
+        lan_button(
+            ui,
+            lan_search_rect(),
+            "Buscar",
+            C_CYAN,
+            m,
+            !self.lan_ui.hosting,
+        );
+        lan_button(
+            ui,
+            lan_join_rect(),
+            "Unirse a la sala",
+            C_CYAN,
+            m,
+            !self.lan_ui.hosting && !self.lan_ui.connecting,
+        );
+
+        // Salas descubiertas automáticamente en la red local.
+        let rooms: Vec<&LanRoom> = self.lan_ui.rooms.iter().take(3).collect();
+        for i in 0..3 {
+            let r = lan_room_rect(i);
+            ui.rect(r.x, r.y, r.w, r.h, Color::new(0.030, 0.028, 0.055, 0.90));
+            if let Some(room) = rooms.get(i) {
+                let sel = self.lan_ui.ip == room.addr.to_string();
+                ui.rect_lines(
+                    r.x,
+                    r.y,
+                    r.w,
+                    r.h,
+                    0.8,
+                    if sel {
+                        with_alpha(C_CYAN, 0.90)
+                    } else {
+                        with_alpha(C_CYAN, 0.25)
+                    },
+                );
+                ui.text(&room.name, r.x + 4.0, r.y + 7.6, 4.8, C_WHITE);
+                let cls = Class::ALL[(room.class as usize).min(n_cls - 1)];
+                let mid = format!("{} · {}/2", cls.name(), room.players);
+                let mw = ui.measure(&mid, 4.4, false);
+                ui.text(&mid, r.x + r.w * 0.56 - mw * 0.5, r.y + 7.6, 4.4, cls.color());
+                let (st, stc) = if room.in_run {
+                    ("EN PARTIDA", C_RED)
+                } else {
+                    ("EN SALA", C_GREEN)
+                };
+                let sw = ui.measure(st, 4.4, true);
+                ui.text_bold(st, r.x + r.w - sw - 4.0, r.y + 7.6, 4.4, stc, true);
+            } else if i == 0 && rooms.is_empty() {
+                ui.text(
+                    "Buscando salas en tu red local...",
+                    r.x + 4.0,
+                    r.y + 7.6,
+                    4.6,
+                    Color::from_rgba(130, 124, 152, 255),
+                );
+            }
+        }
+        ui.wrap_left(
+            &self.lan_ui.status_client,
+            254.0,
+            203.0,
+            206.0,
+            4.8,
+            6.4,
+            if self.lan_ui.connecting {
+                C_CYAN
+            } else {
+                Color::from_rgba(214, 206, 226, 255)
+            },
+        );
+
+        if self.lan_ui.connecting {
+            ui.text_center(
+                "Conectando... pulsa ESC para cancelar",
+                262.0,
+                4.6,
+                Color::from_rgba(190, 182, 210, 255),
+            );
+        } else {
+            ui.text_center(
+                "ESC para volver al menú",
+                262.0,
+                4.6,
+                Color::from_rgba(190, 182, 210, 255),
+            );
+        }
+    }
+
     fn draw_toasts(&self, ui: &Ui) {
         for (i, t) in self.toasts.iter().rev().enumerate() {
             let a = (t.t / 0.45).clamp(0.0, 1.0);
@@ -13197,19 +14721,164 @@ fn hurt_player(
     (taken, false)
 }
 
-fn draw_chest_marker(ui: &Ui, x: f32, y: f32, size: f32, alpha: f32) {
-    let body = with_alpha(C_GOLD, alpha);
-    let lid = with_alpha(Color::from_rgba(170, 116, 48, 255), alpha);
-    let band = with_alpha(Color::from_rgba(64, 38, 16, 255), alpha);
-    ui.rect(x, y + size * 0.22, size, size * 0.68, body);
-    ui.rect(x, y, size, size * 0.26, lid);
-    ui.rect(x, y + size * 0.44, size, size * 0.12, band);
+fn hurt_guest(
+    g: &mut GuestHero,
+    dmg: f32,
+    rng: &mut Rng,
+    floaters: &mut Vec<Floater>,
+    particles: &mut Vec<Particle>,
+    shake: &mut f32,
+    sfx: &mut Sfx,
+    hit_pos: Vec2,
+) -> (f32, bool) {
+    if g.invuln > 0.0 || g.downed || g.hp <= 0.0 {
+        return (0.0, false);
+    }
+    if g.block > 0.0 && rng.chance(g.block) {
+        g.invuln = 0.28;
+        *shake = (*shake).max(2.0);
+        spawn_floater(
+            floaters,
+            g.pos + vec2(0.0, -16.0),
+            "Bloqueo",
+            C_CYAN,
+            8.0,
+        );
+        burst(particles, hit_pos, 4, C_CYAN, 40.0);
+        sfx.play(SfxKind::Click, 0.30);
+        return (0.0, true);
+    }
+    let reduction = (g.armor / (g.armor + 25.0)).min(0.75);
+    let taken = (dmg * (1.0 - reduction)).max(1.0);
+    g.hp -= taken;
+    g.hit_flash = 0.18;
+    g.invuln = 0.32;
+    *shake = (*shake).max(3.5);
+    spawn_number(
+        floaters,
+        g.pos + vec2(0.0, -18.0),
+        taken.round() as i32,
+        C_RED,
+        8.0,
+    );
+    burst(particles, g.pos, 6, C_RED, 55.0);
+    sfx.play(SfxKind::Hurt, 0.35);
+    (taken, false)
 }
 
-/// Llave negra de bóveda: asta oscura, anillo y dientes. Se dibuja sobre el
-/// mapa para señalar una cámara sellada que aún no se ha abierto.
-/// Llave de bóveda: una llave de luz violeta, inconfundible en la carta.
-/// Nunca se dibuja como un borrón negro ni como un círculo gigante.
+/// Esquinas sueltas: una sala que aún no se ha pisado pero se intuye.
+/// Se lee mejor que un borde discontinuo cuando el plano es diminuto.
+fn corner_ticks(ui: &Ui, x: f32, y: f32, w: f32, h: f32, th: f32, len: f32, col: Color) {
+    ui.rect(x, y, len, th, col);
+    ui.rect(x, y, th, len, col);
+    ui.rect(x + w - len, y, len, th, col);
+    ui.rect(x + w - th, y, th, len, col);
+    ui.rect(x, y + h - th, len, th, col);
+    ui.rect(x, y + h - len, th, len, col);
+    ui.rect(x + w - len, y + h - th, len, th, col);
+    ui.rect(x + w - th, y + h - len, th, len, col);
+}
+
+fn legend_slot(ui: &Ui, cx: f32, y: f32, label: &str, icon: impl Fn(Vec2)) {
+    let iw = 5.0;
+    let lw = ui.measure(label, 3.8, false);
+    let x = cx - (iw + lw) * 0.5;
+    icon(vec2(x + 2.0, y));
+    ui.text(
+        label,
+        x + iw,
+        y - 1.4,
+        3.8,
+        Color::from_rgba(205, 198, 222, 255),
+    );
+}
+
+/// Calavera de 5x5: combate pendiente o guardián.
+fn plan_skull(ui: &Ui, c: Vec2, k: f32, col: Color) {
+    let dark = Color::new(0.055, 0.045, 0.075, 1.0);
+    ui.rect(c.x - 2.2 * k, c.y - 2.4 * k, 4.4 * k, 3.2 * k, col);
+    ui.rect(c.x - 1.4 * k, c.y + 0.8 * k, 2.8 * k, 0.9 * k, col);
+    ui.rect(c.x - 1.4 * k, c.y - 1.1 * k, 1.2 * k, 1.1 * k, dark);
+    ui.rect(c.x + 0.2 * k, c.y - 1.1 * k, 1.2 * k, 1.1 * k, dark);
+    ui.rect(c.x - 0.3 * k, c.y + 0.1 * k, 0.6 * k, 0.6 * k, dark);
+}
+
+fn plan_boss(ui: &Ui, c: Vec2, k: f32, col: Color) {
+    ui.rect(c.x - 3.0 * k, c.y - 2.8 * k, 1.0 * k, 2.0 * k, col);
+    ui.rect(c.x + 2.0 * k, c.y - 2.8 * k, 1.0 * k, 2.0 * k, col);
+    plan_skull(ui, c, k * 0.85, col);
+}
+
+fn plan_chest(ui: &Ui, c: Vec2, k: f32, col: Color) {
+    let dark = Color::new(0.055, 0.045, 0.075, 1.0);
+    ui.rect(c.x - 2.4 * k, c.y - 2.0 * k, 4.8 * k, 1.7 * k, col);
+    ui.rect(c.x - 2.4 * k, c.y - 0.2 * k, 4.8 * k, 2.4 * k, col);
+    ui.rect(c.x - 2.4 * k, c.y - 0.4 * k, 4.8 * k, 0.5 * k, dark);
+    ui.rect(c.x - 0.4 * k, c.y - 0.6 * k, 0.8 * k, 1.6 * k, dark);
+    ui.rect(c.x - 0.2 * k, c.y + 0.2 * k, 0.4 * k, 0.6 * k, col);
+}
+
+fn plan_bag(ui: &Ui, c: Vec2, k: f32, col: Color) {
+    ui.rect(c.x - 1.9 * k, c.y - 1.2 * k, 3.8 * k, 3.6 * k, col);
+    ui.circle(c.x, c.y - 1.4 * k, 0.7 * k, col);
+    ui.rect(c.x - 0.4 * k, c.y - 2.4 * k, 0.8 * k, 1.2 * k, col);
+    ui.rect(
+        c.x - 0.5 * k,
+        c.y + 0.2 * k,
+        1.0 * k,
+        1.0 * k,
+        Color::new(0.055, 0.045, 0.075, 1.0),
+    );
+}
+
+fn plan_flame(ui: &Ui, c: Vec2, k: f32, col: Color) {
+    ui.rect(c.x - 1.3 * k, c.y - 0.4 * k, 2.6 * k, 2.8 * k, col);
+    ui.rect(c.x - 0.7 * k, c.y - 1.8 * k, 1.4 * k, 1.6 * k, col);
+    ui.rect(c.x - 0.2 * k, c.y - 2.8 * k, 0.6 * k, 1.2 * k, col);
+    ui.rect(
+        c.x - 0.4 * k,
+        c.y + 0.4 * k,
+        0.8 * k,
+        1.2 * k,
+        Color::new(0.16, 0.08, 0.04, 1.0),
+    );
+}
+
+fn plan_key(ui: &Ui, c: Vec2, k: f32, col: Color) {
+    ui.rect_lines(c.x - 2.4 * k, c.y - 1.2 * k, 2.0 * k, 2.0 * k, 0.8 * k, col);
+    ui.rect(c.x - 0.5 * k, c.y - 0.3 * k, 2.9 * k, 0.8 * k, col);
+    ui.rect(c.x + 1.2 * k, c.y + 0.5 * k, 0.7 * k, 1.0 * k, col);
+    ui.rect(c.x + 2.1 * k, c.y + 0.5 * k, 0.7 * k, 1.0 * k, col);
+}
+
+fn plan_open_lock(ui: &Ui, c: Vec2, k: f32, col: Color) {
+    ui.rect(c.x - 1.6 * k, c.y - 0.2 * k, 3.2 * k, 2.4 * k, col);
+    ui.rect_lines(c.x - 1.4 * k, c.y - 1.8 * k, 2.2 * k, 1.8 * k, 0.6 * k, col);
+    ui.rect(
+        c.x - 0.4 * k,
+        c.y + 0.5 * k,
+        0.8 * k,
+        1.0 * k,
+        Color::new(0.055, 0.045, 0.075, 1.0),
+    );
+}
+
+fn plan_lock(ui: &Ui, c: Vec2, k: f32, col: Color) {
+    ui.rect(c.x - 1.1 * k, c.y - 0.2 * k, 2.2 * k, 2.0 * k, col);
+    ui.rect_lines(c.x - 0.7 * k, c.y - 1.5 * k, 1.4 * k, 1.5 * k, 0.5 * k, col);
+}
+
+fn plan_portal(ui: &Ui, c: Vec2, k: f32, col: Color) {
+    ui.rect_lines(c.x - 2.0 * k, c.y - 2.4 * k, 4.0 * k, 4.8 * k, 0.9 * k, col);
+    ui.rect(
+        c.x - 0.9 * k,
+        c.y - 1.4 * k,
+        1.8 * k,
+        2.8 * k,
+        with_alpha(col, 0.45),
+    );
+}
+
 fn draw_black_key_marker(ui: &Ui, x: f32, y: f32, k: f32, alpha: f32) {
     let body = with_alpha(Color::from_rgba(198, 168, 255, 255), alpha);
     let edge = with_alpha(Color::from_rgba(124, 92, 178, 255), alpha);
@@ -13281,39 +14950,6 @@ fn draw_black_key_marker(ui: &Ui, x: f32, y: f32, k: f32, alpha: f32) {
     );
 }
 
-/// Candado abierto: el arco se ha separado del cuerpo. Marca una bóveda ya
-/// abierta en la carta de la cripta.
-fn draw_open_lock_marker(ui: &Ui, x: f32, y: f32, k: f32, alpha: f32) {
-    let body = with_alpha(C_PURPLE, alpha);
-    let dark = with_alpha(Color::new(0.02, 0.015, 0.03, 1.0), alpha);
-    ui.line(
-        x - 1.8 * k,
-        y - 0.4 * k,
-        x - 1.8 * k,
-        y - 2.6 * k,
-        0.9 * k,
-        body,
-    );
-    ui.line(
-        x - 1.8 * k,
-        y - 2.6 * k,
-        x + 1.2 * k,
-        y - 2.6 * k,
-        0.9 * k,
-        body,
-    );
-    ui.line(
-        x + 1.2 * k,
-        y - 2.6 * k,
-        x + 2.2 * k,
-        y - 1.6 * k,
-        0.9 * k,
-        body,
-    );
-    ui.rect(x - 2.6 * k, y - 0.4 * k, 5.4 * k, 3.6 * k, body);
-    ui.rect(x - 0.8 * k, y + 0.4 * k, 1.6 * k, 1.6 * k, dark);
-}
-
 fn menu_class_rect(i: usize) -> Rect {
     Rect::new(14.0, 66.0 + i as f32 * 19.0, 158.0, 18.0)
 }
@@ -13323,7 +14959,100 @@ fn menu_play_rect() -> Rect {
 }
 
 fn menu_action_rect(i: usize) -> Rect {
-    Rect::new(14.0 + i as f32 * 65.0, 201.0, 62.0, 18.0)
+    Rect::new(
+        14.0 + (i % 4) as f32 * 115.0,
+        185.0 + (i / 4) as f32 * 18.0,
+        111.0,
+        16.0,
+    )
+}
+
+fn lan_host_prev_rect() -> Rect {
+    Rect::new(20.0, 58.0, 15.0, 14.0)
+}
+
+fn lan_host_next_rect() -> Rect {
+    Rect::new(211.0, 58.0, 15.0, 14.0)
+}
+
+fn lan_guest_prev_rect() -> Rect {
+    Rect::new(254.0, 58.0, 15.0, 14.0)
+}
+
+fn lan_guest_next_rect() -> Rect {
+    Rect::new(445.0, 58.0, 15.0, 14.0)
+}
+
+fn lan_ip_rect() -> Rect {
+    Rect::new(254.0, 125.0, 140.0, 15.0)
+}
+
+fn lan_host_toggle_rect() -> Rect {
+    Rect::new(20.0, 192.0, 98.0, 18.0)
+}
+
+fn lan_start_rect() -> Rect {
+    Rect::new(124.0, 192.0, 102.0, 18.0)
+}
+
+fn lan_search_rect() -> Rect {
+    Rect::new(398.0, 125.0, 62.0, 15.0)
+}
+
+fn lan_join_rect() -> Rect {
+    Rect::new(254.0, 143.0, 206.0, 17.0)
+}
+
+fn lan_room_rect(i: usize) -> Rect {
+    Rect::new(254.0, 164.0 + i as f32 * 11.0, 206.0, 10.0)
+}
+
+/// Botón del vestíbulo LAN. Si está deshabilitado se dibuja apagado y sin
+/// resaltado al pasar el ratón.
+fn lan_button(ui: &Ui, r: Rect, label: &str, accent: Color, m: Vec2, enabled: bool) {
+    let hover = enabled && r.contains(m);
+    ui.rect(
+        r.x,
+        r.y,
+        r.w,
+        r.h,
+        if !enabled {
+            Color::new(0.035, 0.032, 0.046, 0.80)
+        } else if hover {
+            Color::new(0.14, 0.115, 0.17, 0.98)
+        } else {
+            Color::new(0.065, 0.055, 0.085, 0.96)
+        },
+    );
+    ui.rect_lines(
+        r.x,
+        r.y,
+        r.w,
+        r.h,
+        if hover { 1.4 } else { 0.9 },
+        if !enabled {
+            Color::new(0.26, 0.24, 0.32, 0.70)
+        } else if hover {
+            accent
+        } else {
+            with_alpha(accent, 0.60)
+        },
+    );
+    let w = ui.measure(label, 6.0, true);
+    ui.text_bold(
+        label,
+        r.x + (r.w - w) * 0.5,
+        r.y + r.h * 0.5 + 2.2,
+        6.0,
+        if !enabled {
+            Color::new(0.42, 0.40, 0.50, 0.90)
+        } else if hover {
+            accent
+        } else {
+            C_WHITE
+        },
+        true,
+    );
 }
 
 fn upgrade_rect(i: usize) -> Rect {
@@ -13506,6 +15235,14 @@ fn stats_back_rect() -> Rect {
 
 fn map_close_rect() -> Rect {
     Rect::new(192.0, 228.0, 96.0, 16.0)
+}
+
+fn door_yes_rect() -> Rect {
+    Rect::new(136.0, 146.0, 96.0, 20.0)
+}
+
+fn door_no_rect() -> Rect {
+    Rect::new(248.0, 146.0, 96.0, 20.0)
 }
 
 fn dead_retry_rect() -> Rect {
@@ -13951,6 +15688,206 @@ fn boss_intro_desc(attack: EnemyAttack, element: Element) -> String {
 }
 
 /// Emblema de destino de una puerta: solo forma y color, sin texto.
+/// Puerta de madera con marco de piedra, herrajes y sello de combate.
+///
+/// `shut` va de 0 (hojas escondidas en las jambas) a 1 (cerrada). `open`
+/// ilumina el paso mientras la confirmación está en pantalla y `sealed` dibuja
+/// la runa roja que cierra la sala durante el combate. Las medidas se toman en
+/// ejes locales: `along` recorre la puerta y `across` la atraviesa, de modo que
+/// el mismo dibujo sirve para las puertas horizontales y las verticales.
+fn draw_wood_door(
+    p: Vec2,
+    horizontal: bool,
+    shut: f32,
+    open: f32,
+    locked: bool,
+    sealed: bool,
+    target: Option<RoomKind>,
+    time: f32,
+    dir: usize,
+    jolt: f32,
+    near: bool,
+) {
+    const HALF: f32 = 20.0;
+    const THICK: f32 = 7.0;
+
+    let stone_d = Color::from_rgba(28, 26, 40, 255);
+    let stone_m = Color::from_rgba(58, 54, 78, 255);
+    let stone_h = Color::from_rgba(104, 98, 128, 255);
+    let wood_d = Color::from_rgba(46, 29, 17, 255);
+    let wood_m = Color::from_rgba(88, 58, 33, 255);
+    let wood_h = Color::from_rgba(128, 88, 50, 255);
+    let iron = Color::from_rgba(32, 30, 40, 255);
+    let iron_h = Color::from_rgba(94, 90, 108, 255);
+
+    let rect = |along: f32, across: f32, len: f32, thick: f32, c: Color| {
+        if horizontal {
+            draw_rectangle(p.x + along, p.y + across, len, thick, c);
+        } else {
+            draw_rectangle(p.x + across, p.y + along, thick, len, c);
+        }
+    };
+    let line = |a0: f32, c0: f32, a1: f32, c1: f32, th: f32, c: Color| {
+        if horizontal {
+            draw_line(p.x + a0, p.y + c0, p.x + a1, p.y + c1, th, c);
+        } else {
+            draw_line(p.x + c0, p.y + a0, p.x + c1, p.y + a1, th, c);
+        }
+    };
+    let point = |along: f32, across: f32| {
+        if horizontal {
+            vec2(p.x + along, p.y + across)
+        } else {
+            vec2(p.x + across, p.y + along)
+        }
+    };
+
+    // Hueco de paso: casi negro, teñido del color de la sala de destino.
+    let hole = match target {
+        Some(k) => {
+            let c = k.color();
+            Color::new(
+                0.020 + c.r * 0.06,
+                0.018 + c.g * 0.06,
+                0.028 + c.b * 0.06,
+                1.0,
+            )
+        }
+        None => Color::new(0.012, 0.010, 0.018, 1.0),
+    };
+    rect(-HALF, -THICK, HALF * 2.0, THICK * 2.0, hole);
+    if open > 0.02 {
+        let c = target.map(|k| k.color()).unwrap_or(C_CYAN);
+        rect(
+            -HALF,
+            -THICK,
+            HALF * 2.0,
+            THICK * 2.0,
+            with_alpha(c, 0.12 * open),
+        );
+        rect(-8.0, -THICK, 16.0, THICK * 2.0, with_alpha(c, 0.18 * open));
+        for i in 0..4 {
+            let a = -HALF + HALF * 0.5 * (i as f32 + 0.5);
+            line(a, -THICK, a, THICK, 0.6, with_alpha(c, 0.10 * open));
+        }
+    }
+
+    // Marco de piedra: jambas, dintel y umbral con juntas de dovela.
+    rect(-HALF - 5.0, -THICK - 4.0, HALF * 2.0 + 10.0, 3.0, stone_m);
+    rect(-HALF - 5.0, -THICK - 4.0, HALF * 2.0 + 10.0, 1.0, stone_h);
+    rect(-HALF - 5.0, THICK + 1.0, HALF * 2.0 + 10.0, 4.0, stone_m);
+    rect(-HALF - 5.0, THICK + 4.0, HALF * 2.0 + 10.0, 1.0, stone_d);
+    for i in 1..3 {
+        let a = -HALF - 5.0 + i as f32 * (HALF * 2.0 + 10.0) / 3.0;
+        rect(a, -THICK - 4.0, 1.0, 3.0, stone_d);
+        rect(a, THICK + 1.0, 1.0, 4.0, stone_d);
+    }
+    rect(-HALF - 5.0, -THICK - 4.0, 5.0, THICK * 2.0 + 9.0, stone_m);
+    rect(-HALF - 5.0, -THICK - 4.0, 2.0, THICK * 2.0 + 9.0, stone_h);
+    rect(HALF, -THICK - 4.0, 5.0, THICK * 2.0 + 9.0, stone_m);
+    rect(HALF + 3.0, -THICK - 4.0, 2.0, THICK * 2.0 + 9.0, stone_d);
+
+    // Hojas de madera: tablones, flejes, remaches y bisagras.
+    let leaf = HALF * shut.clamp(0.0, 1.0);
+    if leaf > 0.6 {
+        let draw_leaf = |along0: f32, len: f32, hinge_left: bool| {
+            if len <= 0.6 {
+                return;
+            }
+            rect(along0, -THICK, len, THICK * 2.0, wood_m);
+            rect(along0, -THICK, len, 1.0, with_alpha(wood_h, 0.60));
+            rect(along0, THICK - 1.0, len, 1.0, wood_d);
+            let n = (len / 4.0).floor().max(1.0) as i32;
+            for i in 1..n {
+                let a = along0 + i as f32 * len / n as f32;
+                line(a, -THICK + 1.0, a, THICK - 1.0, 0.55, with_alpha(wood_d, 0.60));
+            }
+            for (ca, cm) in [(-THICK + 2.0, iron_h), (THICK - 3.4, iron)] {
+                rect(along0, ca, len, 1.4, cm);
+                for i in 0..3 {
+                    let a = along0 + (i as f32 + 0.5) * len / 3.0;
+                    let q = point(a, ca + 0.7);
+                    draw_rectangle(q.x - 0.4, q.y - 0.4, 0.8, 0.8, with_alpha(iron_h, 0.9));
+                }
+            }
+            let hinge_a = if hinge_left {
+                along0
+            } else {
+                along0 + len - 1.8
+            };
+            rect(hinge_a, -THICK + 1.2, 1.8, 5.0, iron);
+            rect(hinge_a, THICK - 6.2, 1.8, 5.0, iron);
+            let q = point(hinge_a + 0.9, -THICK + 3.6);
+            draw_rectangle(q.x - 0.5, q.y - 0.5, 1.0, 1.0, iron_h);
+        };
+        let j = jolt * 0.5;
+        draw_leaf(-HALF + j, leaf, true);
+        draw_leaf(HALF - leaf - j, leaf, false);
+    }
+
+    // Aldaba, placa de cerradura y candado cuando falta la llave.
+    if shut > 0.85 {
+        let a = ((shut - 0.85) / 0.15).clamp(0.0, 1.0);
+        let pl = point(4.0, 0.0);
+        draw_circle(pl.x, pl.y, 2.7, with_alpha(iron, 0.95 * a));
+        draw_circle_lines(pl.x, pl.y, 2.7, 0.8, with_alpha(iron_h, a));
+        draw_circle_lines(pl.x, pl.y, 1.8, 0.7, with_alpha(C_GOLD, a));
+        draw_circle(pl.x + 0.5, pl.y - 0.6, 0.6, with_alpha(C_GOLD, a));
+        if locked {
+            let bob = (time * 2.2 + dir as f32).sin() * 0.7;
+            let cy2 = pl.y + 5.4 + bob;
+            draw_circle(pl.x, cy2 - 3.0, 3.2, with_alpha(C_GOLD, 0.10 * a));
+            draw_circle_lines(pl.x, cy2 - 2.2, 2.4, 1.0, with_alpha(C_GOLD, 0.90 * a));
+            draw_rectangle(pl.x - 3.4, cy2, 6.8, 5.4, with_alpha(C_GOLD, a));
+            draw_rectangle(
+                pl.x - 2.4,
+                cy2 + 0.8,
+                4.8,
+                3.6,
+                with_alpha(Color::from_rgba(56, 38, 10, 255), a),
+            );
+            draw_circle(pl.x, cy2 + 2.4, 1.0, with_alpha(C_GOLD, a));
+            draw_rectangle(pl.x - 0.3, cy2 + 2.4, 0.6, 1.8, with_alpha(C_GOLD, a));
+        }
+    }
+
+    // Sello del combate: runa roja pulsante sobre las hojas.
+    if sealed && shut > 0.55 {
+        let pulse = 0.72 + (time * 3.4 + dir as f32).sin() * 0.28;
+        let c = point(0.0, 0.0);
+        draw_circle(c.x, c.y, 6.6, with_alpha(C_RED, 0.12 * pulse));
+        draw_circle_lines(c.x, c.y, 5.6, 0.9, with_alpha(C_RED, 0.85 * pulse));
+        for k in 0..6 {
+            let a = k as f32 * std::f32::consts::TAU / 6.0 + time * 0.5;
+            draw_circle(
+                c.x + a.cos() * 5.6,
+                c.y + a.sin() * 5.6,
+                0.8,
+                with_alpha(C_RED, 0.90),
+            );
+        }
+        draw_line(c.x, c.y - 2.2, c.x + 2.2, c.y, 0.8, with_alpha(C_RED, 0.90));
+        draw_line(c.x + 2.2, c.y, c.x, c.y + 2.2, 0.8, with_alpha(C_RED, 0.90));
+        draw_line(c.x, c.y + 2.2, c.x - 2.2, c.y, 0.8, with_alpha(C_RED, 0.90));
+        draw_line(c.x - 2.2, c.y, c.x, c.y - 2.2, 0.8, with_alpha(C_RED, 0.90));
+    }
+
+    // Halo del umbral cuando el héroe está lo bastante cerca para pulsar E.
+    if near {
+        let pulse = 0.50 + (time * 4.2).sin() * 0.25;
+        let c = if locked { C_GOLD } else { C_CYAN };
+        rect(-HALF, THICK + 1.0, HALF * 2.0, 4.0, with_alpha(c, 0.10 * pulse));
+        line(
+            -HALF,
+            THICK + 2.8,
+            HALF,
+            THICK + 2.8,
+            0.8,
+            with_alpha(c, 0.50 * pulse),
+        );
+    }
+}
+
 fn draw_door_emblem(kind: RoomKind, pos: Vec2, time: f32, alpha: f32) {
     let c = kind.color();
     let pulse = 0.82 + (time * 2.8 + pos.x * 0.05).sin() * 0.18;

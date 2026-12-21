@@ -1,6 +1,6 @@
 # CRIPTA
 
-Roguelite de mazmorra profunda con pixel art procedural, siete clases y progresión permanente. Cada piso es una cámara de una necrópolis astral suspendida en el vacío: 9 a 15 salas conectadas por puertas de piedra que se cierran de golpe al empezar el combate, cofres que guardan llaves, una bóveda sellada, tienda con mercader y deudas, altares de pacto y cientos de criaturas. Juego de escritorio nativo, 100% offline y portable: no usa navegador, Electron ni archivos externos.
+Roguelite de mazmorra profunda con pixel art procedural, siete clases y progresión permanente. Cada piso es una cámara de una necrópolis astral suspendida en el vacío: 9 a 15 salas conectadas por puertas de piedra que se cierran de golpe al empezar el combate, cofres que guardan llaves, una bóveda sellada, tienda con mercader y deudas, altares de pacto y cientos de criaturas. Juego de escritorio nativo, 100% offline y portable: no usa navegador, Electron ni archivos externos. Incluye **cooperativo LAN por UDP** para dos jugadores en la misma red local, sin cuentas ni servidores externos.
 
 ![Estado](https://img.shields.io/badge/estado-completo-3fb950) ![Plataformas](https://img.shields.io/badge/Windows%20%7C%20Linux-nativo-58a6ff) ![Sin dependencias](https://img.shields.io/badge/offline-100%25-8b5cf6)
 
@@ -60,6 +60,25 @@ El binario queda en `target/release/cripta` y también guarda `cripta_save.txt` 
 | Pantalla completa | `F11` |
 
 Todas las acciones de los menús también funcionan con el cursor. La pantalla **Audio** se abre desde el menú principal o desde la pausa. **Ajustes** permite reasignar arriba, abajo, izquierda, derecha, esquiva, mapa, pausa e interactuar; las teclas duplicadas se rechazan con un aviso y el cambio se guarda al instante. La **Biblioteca** reúne ataques, guardianes, criaturas y objetos. La **pausa** concentra continuar, estadísticas, inventario, ajustes y teclas, audio y abandonar; el inventario muestra los seis ataques equipados con su nivel y todos los objetos de la partida.
+
+## Cooperativo LAN (2 jugadores)
+
+![Cooperativo LAN](docs/lan/cripta-lan-poster.jpg)
+
+▶ [Ver el vídeo de la partida cooperativa por LAN](docs/lan/cripta-lan.mp4) (20 s, 1440×810).
+
+Desde el menú principal, pulsa `L` o el botón **LAN**. Ambos equipos ejecutan el mismo `cripta.exe` en la misma red local (o en el mismo PC):
+
+1. **Anfitrión:** elige su clase con `<`/`>` y pulsa **Crear sala**. Se abre el puerto UDP `47777` (configurable con `CRIPTA_PORT`) y se muestra su IP local. Cuando entre el invitado, pulsa **Iniciar partida**.
+2. **Invitado:** elige su clase, escribe `IP:puerto` del anfitrión o pulsa **Buscar** para descubrir la sala en la red local, selecciónala y pulsa **Unirse a la sala**. El anfitrión inicia la partida para ambos.
+
+- **Un solo mundo:** el anfitrión simula el mundo y al segundo héroe con la entrada que llega por UDP; el invitado recibe el fotograma comprimido (RLE + troceado UDP) y lo dibuja con su propio HUD, minimapa y avisos. Se muestra «SINCRONIZADO» y la tasa de red en la esquina superior derecha.
+- **Controles del invitado:** `WASD`/flechas para moverse, `Espacio` (o `Shift`) para esquivar, `E`/`F` para interactuar y `Esc` para salir de la sala. Su HUD muestra la vida del anfitrión y la suya propia.
+- **Caído y reanimación:** si el invitado llega a 0 de vida, queda caído y muestra el panel «¡ESTÁS CAÍDO!». El anfitrión debe acercarse a menos de 36 px y permanecer 2,2 s para reanimarlo al 45 % de su vida máxima. Si el anfitrión cae, la incursión termina.
+- **Pausa y subidas de nivel:** los menús del anfitrión (pausa o elección de mejora) se reflejan en la pantalla del invitado con un aviso; al confirmar, ambos continúan.
+- **Desconexiones:** si el invitado cierra su ventana o pulsa `Esc`, el anfitrión lo elimina de la sala (con aviso si es por tiempo de espera) y continúa en solitario. Si el anfitrión cierra la sala o se pierde la conexión, el invitado vuelve al vestíbulo LAN. El vestíbulo permite cerrar sala, cambiar de clase, buscar salas y volver a unirse.
+
+En Windows, la primera vez que se crea una sala el firewall puede pedir permiso para `cripta.exe`; acepta **Redes privadas**. El modo LAN es solo para red local; no requiere conexión a internet ni abre puertos en el router. El modo de un jugador sigue funcionando exactamente igual sin red.
 
 ## Contenido
 
@@ -179,6 +198,7 @@ Además, en Windows se enlaza la CRT estáticamente (`+crt-static`) para que el 
 ```
 src/
   main.rs      bucle principal, render target, blit, entrada y modo captura
+  net.rs       cooperativo LAN por UDP: vestíbulo, descubrimiento, entrada, estado, fotogramas RLE y sincronización
   post.rs      post-proceso del blit: bloom, grading y grano
   bench.rs     banco de rendimiento interno (CRIPTA_BENCH)
   game.rs      mazmorra, puertas, combate, ataques equipados, cofres, pactos, tienda, deudas, ecos, mapas, biblioteca, forja, ajustes, UI y menús
@@ -204,12 +224,13 @@ assets/
 ## Verificación
 
 ```bash
-cargo test        # 34 pruebas: RNG, mejoras, pity, costes y requisitos,
+cargo test        # 39 pruebas: RNG, mejoras, pity, costes y requisitos,
                   # arranque, items, mazmorra, cofres, llaves, bóveda, deuda,
                   # ecos, pactos, descanso, tienda, portal, jefes, élites, teclas,
                   # catálogo de 560 ataques, ataques iniciales, clases, 21 armas,
                   # guardado de contratos, armas y transiciones, equilibrio de
-                  # daño inicial y peso del oro
+                  # daño inicial, peso del oro y protocolo LAN (mensajes, RLE,
+                  # troceado/reensamblado de fotogramas y utilidades de red)
 cargo build       # comprobación de compilación
 cargo build --release
 ```

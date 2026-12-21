@@ -280,8 +280,12 @@ pub fn draw_floor(l: f32, r: f32, t: f32, b: f32, seed: u32, accent: Color, boss
 }
 
 /// Muro de ladrillo: banda superior, muros laterales y zócalo inferior.
+/// Borde superior del muro norte: justo bajo la cabecera del HUD. Lo usan
+/// también los adornos de `game.rs` para colgar medallones y cadenas.
+pub const WALL_TOP: f32 = 30.0;
+
 pub fn draw_walls(l: f32, r: f32, t: f32, b: f32, seed: u32, boss: bool, accent: Color) {
-    let top_y = 35.0;
+    let top_y = WALL_TOP;
     let tint = if boss { VIOLET0 } else { SLATE1 };
     let brick_a = mix(SLATE0, tint, if boss { 0.45 } else { 0.20 });
     let brick_b = mix(SLATE1, tint, if boss { 0.40 } else { 0.16 });
@@ -727,7 +731,7 @@ pub fn draw_shrine(
     let base = base_y.floor();
     let h = max_h.clamp(26.0, 52.0);
     let top = base - h;
-    if top < 36.0 {
+    if top < WALL_TOP + 2.0 {
         return;
     }
     let half = (h * 0.50).clamp(14.0, 27.0);
